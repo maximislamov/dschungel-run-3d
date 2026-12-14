@@ -250,20 +250,20 @@ async function testOver() {
   ok(/\d/.test(F.$('oDist').textContent) && /m/.test(F.$('oDist').textContent), 'GameOver: Distanz ' + F.$('oDist').textContent);
   ok(/\d/.test(F.$('oHigh').textContent), 'GameOver: Highscore ' + F.$('oHigh').textContent);
   ok(g.profile.coins === coinsBefore + 7, 'GameOver: Münzen gutgeschrieben (' + coinsBefore + ' -> ' + g.profile.coins + ')');
-  // Revive (1000+ Münzen -> 200)
+  // Revive (1000+ Münzen -> 300)
   const rb = F.$('reviveBtn');
   ok(!!rb && !rb.hidden, 'GameOver: Revive-Button sichtbar');
   const cBefore = g.profile.coins;
   await clickBtn(F, '#reviveBtn');
   ok(g.mode === 'run' && g.run && !g.run.dead, 'Revive: Lauf läuft weiter');
-  ok(g.profile.coins === cBefore - 200, 'Revive: 200 Münzen abgebucht');
+  ok(g.profile.coins === cBefore - 300, 'Revive: 300 Münzen abgebucht');
   ok(g.run.invuln > 0, 'Revive: Unverwundbarkeit aktiv');
   // zweiter Absturz -> Nochmal (erst Unverwundbarkeit abwarten)
   gameUntil(F, () => g.run.invuln <= 0, 5);
   step(F, 0.3);
   await crashOnce(F);
   const rb2 = F.$('reviveBtn');
-  ok(rb2 && !rb2.hidden && /400/.test(rb2.textContent), 'Revive: zweiter Versuch kostet 400 (' + (rb2 ? rb2.textContent : '?') + ')');
+  ok(rb2 && !rb2.hidden && /600/.test(rb2.textContent), 'Revive: zweiter Versuch kostet 600 (' + (rb2 ? rb2.textContent : '?') + ')');
   await clickBtn(F, '#retryBtn');
   ok(g.mode === 'run' && g.run && g.run.distance < 5, 'Nochmal: neue Runde startet');
   ok(F.errs.length === 0, 'GameOver: keine Konsolenfehler ' + F.errs.slice(0, 3).join(' | '));
@@ -321,9 +321,9 @@ async function testBank() {
   g.run.coins = 100; g.run.dead = true; g.gameOver();
   ok(g.profile.coins === 1100, `Bank: Game Over schreibt 100 gut (${g.profile.coins}, erwartet 1100)`);
   g.revive();
-  ok(g.mode === 'run' && g.profile.coins === 900, `Bank: Revive kostet 200 (${g.profile.coins}, erwartet 900)`);
+  ok(g.mode === 'run' && g.profile.coins === 800, `Bank: Revive kostet 300 (${g.profile.coins}, erwartet 800)`);
   g.run.coins = 150; g.run.dead = true; g.gameOver();
-  ok(g.profile.coins === 950, `Bank: 2. Game Over nach Revive schreibt nur den Rest (+50) gut (${g.profile.coins}, erwartet 950)`);
+  ok(g.profile.coins === 850, `Bank: 2. Game Over nach Revive schreibt nur den Rest (+50) gut (${g.profile.coins}, erwartet 850)`);
   // Revive -> Pause -> Menü: ebenfalls nur der Rest
   g.profile.coins = 1000;
   g.startRun();
@@ -332,7 +332,7 @@ async function testBank() {
   g.revive();
   g.run.coins = 130;
   g.pause(); g.quit();
-  ok(g.mode === 'menu' && g.profile.coins === 930, `Bank: Revive -> Pause -> Menü schreibt nur den Rest (+30) gut (${g.profile.coins}, erwartet 930)`);
+  ok(g.mode === 'menu' && g.profile.coins === 830, `Bank: Revive -> Pause -> Menü schreibt nur den Rest (+30) gut (${g.profile.coins}, erwartet 830)`);
   ok(norm(F.$('mCoins').textContent) === norm(g.profile.coins.toLocaleString('de-DE')), `Bank: Menü zeigt ${norm(F.$('mCoins').textContent)} Münzen`);
   ok(F.errs.length === 0, 'Bank: keine Konsolenfehler ' + F.errs.slice(0, 3).join(' | '));
   close(F);
@@ -368,17 +368,17 @@ async function testBankHidden() {
   ok(g.mode === 'over', 'BankHintergrund: Game Over');
   ok(g.profile.coins === c0 + g.run.coins, `BankHintergrund: Game Over bucht nur den Rest, zusammen = gesammelt (${g.profile.coins} / ${g.run.coins})`);
   ok(g.profile.highscore === Math.floor(g.run.distance) + g.run.coins, 'BankHintergrund: Highscore = ganze Runde (Zwischenbank stört nicht)');
-  // Revive über den Button: 200 dann 400
+  // Revive über den Button: 300 dann 600
   g.profile.coins = 1000;
   await clickBtn(F, '#reviveBtn');
-  ok(g.mode === 'run' && g.profile.coins === 800 && g.run.revives === 1, `BankHintergrund: Revive 1 kostet 200 (${g.profile.coins})`);
+  ok(g.mode === 'run' && g.profile.coins === 700 && g.run.revives === 1, `BankHintergrund: Revive 1 kostet 300 (${g.profile.coins})`);
   gameUntil(F, () => g.run.invuln <= 0, 5);
   step(F, 0.3);
   await crashOnce(F);
   ok(g.mode === 'over', 'BankHintergrund: zweiter Absturz');
   const cB = g.profile.coins;
   await clickBtn(F, '#reviveBtn');
-  ok(g.mode === 'run' && g.profile.coins === cB - 400 && g.run.revives === 2, `BankHintergrund: Revive 2 kostet 400 (${g.profile.coins})`);
+  ok(g.mode === 'run' && g.profile.coins === cB - 600 && g.run.revives === 2, `BankHintergrund: Revive 2 kostet 600 (${g.profile.coins})`);
   ok(F.errs.length === 0, 'BankHintergrund: keine Konsolenfehler ' + F.errs.slice(0, 3).join(' | '));
   close(F);
   localStorage.removeItem(key);
@@ -481,13 +481,13 @@ async function testShop() {
   ok(g.hud.getMode() === 'shop', 'Shop: geöffnet');
   ok(F.$('shopScr').classList.contains('on'), 'Shop: Screen sichtbar');
   ok(/30[.,]?000|30000/.test(F.$('sCoins').textContent), 'Shop: Münzenanzeige ' + F.$('sCoins').textContent);
-  // Skin kaufen (Äffchen 500)
+  // Skin kaufen (Äffchen 1000)
   const c0 = g.profile.coins;
   const card = F.q('[data-skin="affe"]');
   ok(!!card, 'Shop: Äffchen-Karte da');
   await clickBtn(F, '[data-skin="affe"]');
   ok(g.profile.owned.includes('affe'), 'Shop: Skin gekauft');
-  ok(g.profile.coins === c0 - 500, 'Shop: 500 abgebucht (' + c0 + ' -> ' + g.profile.coins + ')');
+  ok(g.profile.coins === c0 - 1000, 'Shop: 1000 abgebucht (' + c0 + ' -> ' + g.profile.coins + ')');
   // erneut antippen -> anlegen
   await clickBtn(F, '[data-skin="affe"]');
   ok(g.profile.skin === 'affe', 'Shop: Skin angelegt');
@@ -496,7 +496,7 @@ async function testShop() {
   const c1 = g.profile.coins;
   await clickBtn(F, '[data-up="magnet"]');
   ok(g.profile.upgrades.magnet === 1, 'Shop: Magnet Stufe 1');
-  ok(g.profile.coins === c1 - 300, 'Shop: 300 abgebucht');
+  ok(g.profile.coins === c1 - 600, 'Shop: 600 abgebucht');
   // Welt kaufen + wählen
   await clickBtn(F, '.tab[data-tab="worlds"]');
   await clickBtn(F, '[data-wbuy="abend"]');
@@ -606,6 +606,18 @@ async function testLayout(w, h) {
     ...(mc ? (mc.toggle ? [['Modus', mc.toggle]] : [['Normal', mc.normal], ['Brutal', mc.brutal]]) : []),
     ['LOS!', F.$('playBtn')], ['Shop', F.$('shopBtn')], ['Ton', F.$('soundBtn')], ...F.qa('#worldRow [data-world]').map(b => ['Welt ' + b.dataset.world, b])], w, h);
   ok(!!mc && (mc.toggle ? big(mc.toggle) : big(mc.normal) && big(mc.brutal)), `${T}: Modus-Knöpfe ≥40px` + (mc && mc.normal ? ` (${Math.round(rect(mc.normal).width)}×${Math.round(rect(mc.normal).height)})` : ''));
+  // Shop: volle Preisbreite (5-stellig) passt ohne Abschneiden/Überlaufen auf kleinen und großen Geräten
+  await clickBtn(F, '#shopBtn');
+  finishCss(F);
+  const fitsPrice = (el, amount) => {
+    if (!el || el.textContent.replace(/\D/g, '') !== amount) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.left >= -1 && r.right <= w + 1 && el.scrollWidth <= el.clientWidth + 1;
+  };
+  ok(fitsPrice(F.q('[data-skin="gold"] .price'), '30000'), `${T}: Gold-Preis passt`);
+  await clickBtn(F, '.tab[data-tab="worlds"]');
+  finishCss(F);
+  ok(fitsPrice(F.q('[data-wbuy="tempel"]'), '15000'), `${T}: Tempel-Preis passt`);
   ok(F.errs.length === 0, `${T}: keine Konsolenfehler ` + F.errs.slice(0, 2).join(' | '));
   close(F);
 }
@@ -613,7 +625,7 @@ async function testLayout(w, h) {
 // ---------- Welt im Gameplay ----------
 async function testWorlds() {
   for (const [wid, wname] of [['abend', 'Abend'], ['tempel', 'Tempel']]) {
-    const F = await open(`index.html?nosave=1&autostart=1&seed=9&coins=10000&world=${wid}`, 390, 844);
+    const F = await open(`index.html?nosave=1&autostart=1&seed=9&coins=20000&world=${wid}`, 390, 844);
     const { g } = F;
     ok(!!g && g.world && g.world.theme === wid, `Welt ${wname}: Theme ${wid} aktiv (${g.world ? g.world.theme : '?'})`);
     step(F, 0.3);

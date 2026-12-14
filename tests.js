@@ -45,9 +45,11 @@ function testApi() {
   eq(L.LANES, 3, 'LANES');
   eq(L.LANE_WIDTH, 2.2, 'LANE_WIDTH');
   eq(L.SPEED_START, 10, 'SPEED_START');
-  eq(L.SPEED_MAX, 26, 'SPEED_MAX');
-  ok(L.speedAt(0) === 10 && L.speedAt(1e9) === 26 && L.speedAt(3200) === 26, 'speedAt Start/Cap');
-  ok(L.speedAt(100) > 10 && L.speedAt(100) < 26 && L.speedAt(1600) === 18, 'speedAt Mittelfeld');
+  eq(L.SPEED_FAST, 26, 'SPEED_FAST');
+  eq(L.SPEED_LIMIT, 42, 'SPEED_LIMIT');
+  ok(L.speedAt(0) === 10 && L.speedAt(2560) === 26 && L.speedAt(1600) === 20, 'speedAt 10/20/26 bei 0/1600/2560 m');
+  ok(L.speedAt(3000) > 26 && L.speedAt(3000) < 42 && L.speedAt(1e9) < 42, 'speedAt danach asymptotisch Richtung 42');
+  ok(L.speedAt(100) > 10 && L.speedAt(100) < 26, 'speedAt Mittelfeld');
   let mono = true;
   for (let d = 0; d < 4000; d += 97) if (L.speedAt(d + 1) < L.speedAt(d)) mono = false;
   ok(mono, 'speedAt monoton');
@@ -60,11 +62,11 @@ function testApi() {
   eq(L.laneToX(1), 0, 'laneToX mitte');
   ok(L.GRAVITY > 25 && L.JUMP_VY > 9 && L.JUMP_VY < 11, 'Sprungphysik plausibel');
   ok(L.SKINS.length === 8 && L.SKINS[0].id === 'entdecker' && L.SKINS[0].cost === 0, 'SKINS 8, Entdecker gratis');
-  ok(L.SKINS.map(s => s.cost).join() === '0,500,1000,2000,3500,5000,8000,15000', 'SKIN-Preise');
-  ok(L.WORLDS.length === 3 && L.WORLDS.map(w => w.cost).join() === '0,3000,7500', 'WORLDS + Preise');
-  ok(L.UPGRADE_COSTS.join() === '300,700,1500,3000,6000' && L.POWERUP_MAX_LEVEL === 5, 'Upgrade-Kosten/Max');
+  ok(L.SKINS.map(s => s.cost).join() === '0,1000,2000,4000,7000,10000,16000,30000', 'SKIN-Preise');
+  ok(L.WORLDS.length === 3 && L.WORLDS.map(w => w.cost).join() === '0,6000,15000', 'WORLDS + Preise');
+  ok(L.UPGRADE_COSTS.join() === '600,1400,3000,6000,12000' && L.POWERUP_MAX_LEVEL === 5, 'Upgrade-Kosten/Max');
   eq(L.POWERUP_BASE, 8, 'POWERUP_BASE');
-  eq(L.REVIVE_BASE, 200, 'REVIVE_BASE');
+  eq(L.REVIVE_BASE, 300, 'REVIVE_BASE');
   eq(L.REVIVE_MAX, 2, 'REVIVE_MAX');
   const p = L.createProfile();
   ok(p.version === 1 && p.coins === 0 && p.highscore === 0 && p.skin === 'entdecker' && p.world === 'dschungel' && p.sound === true && p.tutorialDone === false && p.brutal === false, 'createProfile');
@@ -308,12 +310,12 @@ function testSpeed() {
   const s0 = r2.speed;
   step(r2, 30);
   ok(r2.speed > s0 && r2.speed <= 26, 'Geschwindigkeit steigt beim Laufen (' + s0 + ' -> ' + r2.speed.toFixed(1) + ')');
-  // Cap
+  // kein harter Cap: nach 4000 m steigt das Tempo weiter (asymptotisch Richtung SPEED_LIMIT)
   const r3 = L.createRun(L.createProfile(), { seed: 63 });
   r3.genZ = Infinity; r3.coinZ = Infinity;
   r3.distance = 4000;
   step(r3, 1);
-  eq(r3.speed, 26, 'Cap 26 m/s');
+  ok(r3.speed > L.speedAt(4000) && r3.speed < L.SPEED_LIMIT, 'Tempo steigt nach 4000 m weiter');
   // fixedSpeed für Tests
   const r4 = bareRun(64, 26);
   step(r4, 1);
@@ -323,27 +325,29 @@ function testSpeed() {
 // ---------------------------------------------------------------- Shop
 function testShop() {
   const p = L.createProfile();
+  p.coins = 999;
+  eq(L.buySkin(p, 'affe'), 'poor', 'Skin zu knapp (999 < 1000)');
   p.coins = 1000;
-  eq(L.buySkin(p, 'affe'), 'ok', 'Skin kaufen');
-  eq(p.coins, 500, 'Geld abgebucht');
+  eq(L.buySkin(p, 'affe'), 'ok', 'Skin kaufen (1000)');
+  eq(p.coins, 0, 'Geld abgebucht');
   ok(p.owned.includes('affe'), 'Skin im Besitz');
   eq(L.buySkin(p, 'affe'), 'owned', 'kein Doppelkauf');
   eq(L.buySkin(p, 'gold'), 'poor', 'zu teuer -> poor');
   ok(L.equipSkin(p, 'affe') && p.skin === 'affe', 'Skin ausrüsten');
   ok(!L.equipSkin(p, 'ninja') && p.skin === 'affe', 'nicht besessener Skin nicht anlegbar');
   ok(!L.equipSkin(p, 'gibtsnicht'), 'ungültiger Skin');
-  eq(L.skinCost('roboter'), 8000, 'skinCost');
+  eq(L.skinCost('roboter'), 16000, 'skinCost');
   eq(L.skinCost('nix'), Infinity, 'skinCost ungültig');
   // Upgrades
   p.coins = 2000;
   ok(L.buyUpgrade(p, 'schild') && L.upgradeLevel(p, 'schild') === 1, 'Upgrade kaufen');
-  eq(p.coins, 1700, 'Upgrade-Geld abgebucht');
+  eq(p.coins, 1400, 'Upgrade-Geld abgebucht');
   ok(L.buyUpgrade(p, 'double'), 'zweiter Upgrade kaufbar');
   eq(L.upgradeLevel(p, 'double'), 1, 'double Stufe 1');
-  eq(p.coins, 1400, 'Geld weiter abgebucht');
+  eq(p.coins, 800, 'Geld weiter abgebucht');
   // Welten
   eq(L.buyWorld(p, 'abend'), 'poor', 'Welt zu teuer');
-  p.coins = 5000;
+  p.coins = 6000;
   eq(L.buyWorld(p, 'abend'), 'ok', 'Welt kaufen');
   ok(L.worldOwned(p, 'abend'), 'Welt besessen');
   eq(L.buyWorld(p, 'abend'), 'owned', 'Welt kein Doppelkauf');
@@ -364,18 +368,18 @@ function testShop() {
 function testReviveScore() {
   const p = L.createProfile();
   p.coins = 1000;
-  eq(L.reviveCost(0), 200, 'Revive 1: 200');
-  eq(L.reviveCost(1), 400, 'Revive 2: 400');
+  eq(L.reviveCost(0), 300, 'Revive 1: 300');
+  eq(L.reviveCost(1), 600, 'Revive 2: 600');
   ok(L.canRevive(p, 0), 'Revive möglich');
-  eq(L.spendRevive(p, 0), 200, 'Revive bezahlt');
-  eq(p.coins, 800, 'Revive-Geld abgebucht');
+  eq(L.spendRevive(p, 0), 300, 'Revive bezahlt');
+  eq(p.coins, 700, 'Revive-Geld abgebucht');
   ok(L.canRevive(p, 1), 'zweiter Revive möglich');
-  ok(L.spendRevive(p, 1) === 400, 'zweiter Revive 400');
+  ok(L.spendRevive(p, 1) === 600, 'zweiter Revive 600');
   ok(!L.canRevive(p, 2), 'max 2 Revives');
   const p2 = L.createProfile();
-  p2.coins = 199;
+  p2.coins = 299;
   ok(!L.canRevive(p2, 0), 'zu wenig Geld -> kein Revive');
-  ok(L.spendRevive(p2, 0) === null && p2.coins === 199, 'spendRevive ohne Geld');
+  ok(L.spendRevive(p2, 0) === null && p2.coins === 299, 'spendRevive ohne Geld');
   // clearAhead
   const run = bareRun(71);
   run.obstacles.push({ type: 'block', lane: 1, z: run.distance + 10, hit: false, dead: false });
@@ -431,6 +435,9 @@ function testSave() {
   // fehlende Felder -> Defaults
   const min = L.deserialize('{"version":1}');
   ok(min && min.coins === 0 && min.skin === 'entdecker' && min.world === 'dschungel' && min.sound === true && min.brutal === false, 'Minimal-Stand -> Defaults');
+  // Besitz aus alten Spielständen bleibt trotz neuer Preise erhalten (Preise stehen nicht im Spielstand)
+  const legacy = L.deserialize('{"version":1,"coins":500,"owned":["entdecker","affe"],"skin":"affe","ownedWorlds":["dschungel","abend"],"world":"abend","upgrades":{"magnet":2}}');
+  ok(legacy && legacy.coins === 500 && legacy.skin === 'affe' && legacy.world === 'abend' && legacy.upgrades.magnet === 2, 'Alte Käufe bleiben trotz neuer Preise erhalten');
 }
 
 // ---------------------------------------------------------------- Generator: Kurs aufzeichnen
@@ -476,9 +483,9 @@ function testGenerator() {
   let bfsFail = [], worstFail = [], blocks3 = 0, maxCoins = 0, tinyGap = 0;
   const maxObs = { low: 0, high: 0, block: 0 };
   for (let seed = 1; seed <= 10; seed++) {
-    for (const sp of [0, 15, 22, 26]) {
+    for (const sp of [0, 15, 22, 26, 42]) {
       const s = seed * 104729 + (sp || 7);
-      const C = recordCourse(s, sp, sp ? 2600 : 4200);
+      const C = recordCourse(s, sp, sp ? 2600 : 20000);
       coinViol += C.coinViol;
       maxCoins = Math.max(maxCoins, C.maxCoins);
       for (const k in maxObs) maxObs[k] = Math.max(maxObs[k], C.maxObs[k]);
@@ -492,12 +499,12 @@ function testGenerator() {
         if (i === 0) { reach = new Set(passable(B.lanes)); continue; }
         const A = rows[i - 1];
         const gapZ = B.z - A.z;
-        const gapT = gapZ / B.v; // B.v = Tempo am Ende der Lücke (höchstes) -> konservativ
+        const gapT = gapZ / (sp || L.speedAt(B.z)); // unabhängig gerechnet: Endtempo (höchstes in der Lücke) -> konservativ
         if (gapZ < 4) tinyGap++;
         const nonEmpty = B.lanes.some(Boolean) && A.lanes.some(Boolean);
         if (nonEmpty) gapMin = Math.min(gapMin, gapZ);
         if (!B.calm) gapMaxNonCalm = Math.max(gapMaxNonCalm, gapT);
-        if (sp === 26 && nonEmpty) gapMinTop = Math.min(gapMinTop, gapT);
+        if (sp === L.SPEED_LIMIT && nonEmpty) gapMinTop = Math.min(gapMinTop, gapT);
         // Worst case: von JEDER befahrbaren Spur der vorigen Reihe muss es weitergehen
         let worstNeed = 0;
         for (const a of passable(A.lanes)) {
@@ -524,9 +531,9 @@ function testGenerator() {
   ok(coinViol === 0, `Münzen nie in Hindernissen (${coinViol} Verstöße)`);
   ok(bfsFail.length === 0, 'BFS: Kurs immer durchgängig passierbar ' + bfsFail.slice(0, 3).join(' | '));
   ok(worstFail.length === 0, 'Worst case: von jeder befahrbaren Spur erreichbar ' + worstFail.slice(0, 3).join(' | '));
-  info(`Reihen-Abstände: min ${gapMin.toFixed(1)} m, min bei 26 m/s ${gapMinTop.toFixed(2)} s, max (ohne Ruhe) ${gapMaxNonCalm.toFixed(2)} s, 2-Spur-Wechsel min ${shift2Min.toFixed(2)} s`);
+  info(`Reihen-Abstände: min ${gapMin.toFixed(1)} m, min bei 42 m/s ${gapMinTop.toFixed(2)} s, max (ohne Ruhe) ${gapMaxNonCalm.toFixed(2)} s, 2-Spur-Wechsel min ${shift2Min.toFixed(2)} s`);
   ok(gapMinTop >= 0.65 - 1e-6, 'Mindestabstand bei Höchsttempo >= 0.65 s (' + gapMinTop.toFixed(2) + ')');
-  ok(shift2Min >= 0.95, 'erzwungener 2-Spur-Wechsel hat >= 0.95 s (' + shift2Min.toFixed(2) + ')');
+  ok(shift2Min >= 1.1 - 1e-6, 'erzwungener 2-Spur-Wechsel hat >= 1.1 s (' + shift2Min.toFixed(2) + ')');
   ok(gapMaxNonCalm < 3.2, 'keine riesigen Lücken außer Ruhestrecken');
   info(`Live max: ${maxCoins} Münzen, Hindernisse low ${maxObs.low} / high ${maxObs.high} / block ${maxObs.block}`);
   ok(maxCoins <= 130, 'gleichzeitig <= 130 Münzen (world.js COIN_CAP 140)');
@@ -730,9 +737,11 @@ function testBot() {
     { speed: 26, seeds: 4, meters: 3000, label: 'Ruckler 26', dt: hitchDt },
     { speed: 0, seeds: 6, meters: 4000, label: 'Münz-Bot', coins: true },
     { speed: 0, seeds: 6, meters: 4000, label: 'Reaktion 0.5 s', react: L.REACT_TIME },
-    { speed: 26, seeds: 4, meters: 3000, label: 'Reaktion 0.5 s @26', react: L.REACT_TIME }
+    { speed: 26, seeds: 4, meters: 3000, label: 'Reaktion 0.5 s @26', react: L.REACT_TIME },
+    { speed: 0, seeds: 3, meters: 25000, label: 'Langstrecke', react: L.REACT_TIME },
+    { speed: 42, seeds: 3, meters: 5000, label: 'Tempo 42', react: L.REACT_TIME }
   ];
-  let deaths = 0, totalDist = 0, coinsGot = 0, powerGot = 0;
+  let deaths = 0, totalDist = 0, coinsGot = 0, powerGot = 0, incomplete = 0;
   const fails = [];
   for (const cfg of configs) {
     for (let seed = 1; seed <= cfg.seeds; seed++) {
@@ -740,6 +749,10 @@ function testBot() {
       const R = botRun(s + (cfg.react ? 3 : 0), cfg.speed, cfg.meters, { dt: cfg.dt, coins: cfg.coins, react: cfg.react });
       totalDist += R.run.distance;
       coinsGot += R.coins; powerGot += R.powers;
+      if (R.run.distance < cfg.meters - 1 && !R.run.dead) {
+        incomplete++;
+        fails.push(`${cfg.label} seed=${s} nur ${R.run.distance.toFixed(0)}/${cfg.meters} m (Schritt-Limit?)`);
+      }
       if (R.run.dead || R.shields) {
         deaths++;
         fails.push(`${cfg.label} seed=${s} @${R.run.distance.toFixed(0)}m(${R.run.crashKind || 'schild'})`);
@@ -747,7 +760,7 @@ function testBot() {
     }
   }
   info(`Bot: ${deaths} Tode, ${totalDist.toFixed(0)} m gesamt, ${coinsGot} Münzen, ${powerGot} Power-ups`);
-  ok(deaths === 0, 'Bot (Reaktion ' + (L.REACT_TIME - 0.1).toFixed(2) + ' s) überlebt alle Seeds/Tempi/Ruckler ' + fails.slice(0, 4).join(' | '));
+  ok(deaths === 0 && incomplete === 0, 'Bot (Reaktion ' + (L.REACT_TIME - 0.1).toFixed(2) + ' s) überlebt alle Seeds/Tempi/Ruckler und erreicht jedes Ziel ' + fails.slice(0, 4).join(' | '));
   ok(coinsGot > 5000, 'Bot sammelt Münzen (' + coinsGot + ')');
   ok(powerGot > 20, 'Power-ups wurden eingesammelt (' + powerGot + ')');
 }
@@ -766,7 +779,6 @@ function testEconomy() {
   const fmt = k => marks.map(mk => `${mk} m: ${Math.round(sum[k][mk])}`).join(', ');
   info('Münzen je Lauf (Münz-Bot): ' + fmt('coin'));
   info('Münzen je Lauf (Ausweich-Bot): ' + fmt('plain'));
-  // Ziel: erster Skin (500) nach ~2-3 Läufen à 700-1000 m
   const per1000 = (sum.coin[1000] + sum.plain[1000]) / 2;
   ok(per1000 >= 200 && per1000 <= 400, 'Bots: ca. 200-400 Münzen für einen 1000-m-Lauf (' + Math.round(per1000) + '), Mensch ~60-70 % davon');
   const all = L.SKINS.reduce((a, s) => a + s.cost, 0) + 3 * L.UPGRADE_COSTS.reduce((a, b) => a + b, 0) + L.WORLDS.reduce((a, w) => a + w.cost, 0);
@@ -944,13 +956,14 @@ function testTiming() {
   ok(fns.every(f => typeof L[f] === 'function'), 'neue Generator-API vorhanden');
   const E = [null, null, null];
   ok(near(L.rowGapTime(E, ['low', null, null], 26), 0.65), 'einzelnes Hindernis: 0.65 s Mindestabstand');
-  ok(near(L.rowGapTime(['block', 'block', null], [null, 'block', 'block'], 26), 1.0), 'Lücke springt 2 Spuren: 1.0 s');
+  ok(near(L.rowGapTime(['block', 'block', null], [null, 'block', 'block'], 26), 1.1), 'Lücke springt 2 Spuren: 1.1 s');
   ok(near(L.rowGapTime(['block', 'block', null], [null, null, 'block'], 26), 0.8), '1-Spur-Wechsel: 0.8 s');
-  ok(near(L.rowGapTime(['block', 'block', null], ['low', 'block', 'block'], 26), 1.1), '2-Spur-Wechsel + Sprung: 1.1 s');
+  ok(near(L.rowGapTime(['block', 'block', null], ['low', 'block', 'block'], 26), 1.2), '2-Spur-Wechsel + Sprung: 1.2 s');
   ok(near(L.rowGapTime(['low', 'low', 'low'], ['low', 'low', 'low'], 10), 0.8), 'Sprung -> Sprung bei 10 m/s: Flugzeit + 0.15 s');
   ok(near(L.rowGapTime(['high', 'high', 'high'], ['low', 'low', 'low'], 10), 0.675), 'Rutschen -> Sprung: halbe Flugzeit + 0.35 s');
   ok(L.passableLanes(['block', 'low', 'block']).join() === '1' && L.laneAction('high') === 'slide' && L.laneAction('block') === null, 'passableLanes/laneAction');
-  ok(L.difficultyAt(0) === 0 && L.difficultyAt(5000) === 1 && L.difficultyAt(1000) > 0.3, 'difficultyAt 0..1');
+  const marks = [2000, 3200, 5000, 10000, 25000, 100000, 1e6, 1e9];
+  ok(L.difficultyAt(0) === 0 && L.difficultyAt(1000) > 0.3 && marks.every((z, i) => !i || (L.difficultyAt(z) > L.difficultyAt(marks[i - 1]) && L.speedAt(z) > L.speedAt(marks[i - 1]) && L.speedAt(z) < L.SPEED_LIMIT)), 'Tempo und Schwierigkeit steigen auch auf langen Strecken');
   ok(L.coinSpacing(26) > L.coinSpacing(10), 'Münzabstand wächst mit Tempo');
 }
 
@@ -968,7 +981,7 @@ function testReviveRun() {
   // Revive
   ok(L.canRevive(p, run.revives), 'Revive bezahlbar');
   const cost = L.spendRevive(p, run.revives);
-  ok(cost === 200 && p.coins === 800, 'Revive kostet 200');
+  ok(cost === 300 && p.coins === 700, 'Revive kostet 300');
   L.clearAhead(run);
   run.dead = false;
   run.invuln = 2;
@@ -982,7 +995,7 @@ function testReviveRun() {
   run.obstacles.push({ type: 'block', lane: 1, z: run.distance + 8, hit: false, dead: false });
   for (let i = 0; i < 400 && !run.dead; i++) L.stepRun(run, 1 / 60);
   ok(run.dead, 'erneut Crash');
-  ok(L.canRevive(p, run.revives) && L.reviveCost(run.revives) === 400, 'zweiter Revive kostet 400');
+  ok(L.canRevive(p, run.revives) && L.reviveCost(run.revives) === 600, 'zweiter Revive kostet 600');
 }
 
 export function runAll(only) {
@@ -1030,20 +1043,20 @@ function runTo(run, meters, dt = 1 / 30) {
 
 function testBankRevive() {
   eq(L.createRun(L.createProfile(), { seed: 1 }).banked, 0, 'createRun: banked = 0');
-  // Nachstellung aus dem echten Spiel: 1000 -> Crash mit 100 -> 1100 -> Revive -> 900 -> 150 gesamt -> 950
+  // Nachstellung aus dem echten Spiel: 1000 -> Crash mit 100 -> 1100 -> Revive -> 800 -> 150 gesamt -> 850
   const p = L.createProfile();
   p.coins = 1000;
   const run = bareRun(81);
   run.coins = 100;
   const b1 = L.bankRun(p, run);
   ok(p.coins === 1100 && b1.added === 100 && run.banked === 100, 'Bank beim 1. Game Over: +100 -> 1100 (' + p.coins + ')');
-  ok(L.spendRevive(p, run.revives) === 200 && p.coins === 900, 'Revive: -200 -> 900');
+  ok(L.spendRevive(p, run.revives) === 300 && p.coins === 800, 'Revive: -300 -> 800');
   run.revives++;
   run.coins = 150;
   const b2 = L.bankRun(p, run);
-  ok(p.coins === 950 && b2.added === 50 && run.banked === 150, 'Bank beim 2. Game Over: nur die neuen 50 -> 950 (' + p.coins + ')');
+  ok(p.coins === 850 && b2.added === 50 && run.banked === 150, 'Bank beim 2. Game Over: nur die neuen 50 -> 850 (' + p.coins + ')');
   const b3 = L.bankRun(p, run);
-  ok(p.coins === 950 && b3.added === 0, 'nochmal banken ohne neue Münzen: +0');
+  ok(p.coins === 850 && b3.added === 0, 'nochmal banken ohne neue Münzen: +0');
   ok(b3.score === b2.score && b3.score === L.runScore(run) && !b3.newHigh, 'nochmal banken: gleicher Score, kein neuer Rekord');
   // Beenden nach Revive bucht nur den Rest
   const q = L.createProfile();
@@ -1054,7 +1067,7 @@ function testBankRevive() {
   L.spendRevive(q, rq.revives); rq.revives++;
   rq.coins = 130;
   const bq = L.bankRun(q, rq); // quit() bei laufender Runde
-  ok(q.coins === 930 && bq.added === 30, 'Beenden nach Revive: nur der Rest (+30 -> 930, ist ' + q.coins + ')');
+  ok(q.coins === 830 && bq.added === 30, 'Beenden nach Revive: nur der Rest (+30 -> 830, ist ' + q.coins + ')');
   // Highscore: Score immer = ganze Runde (Distanz + alle Münzen), auch nach Revive
   const h = L.createProfile();
   h.highscore = 300;
@@ -1092,13 +1105,13 @@ function testBankRevive() {
   ok(crashNow(r), 'Lauf mit Simulation: Absturz 1');
   const g1 = bank();
   ok(got > 30 && g1.added === got && pr.coins === 1000 + got, `Game Over 1: alle ${got} gesammelten Münzen gutgeschrieben`);
-  ok(mainRevive(pr, r), 'Revive 1 (200)'); spent += 200;
+  ok(mainRevive(pr, r), 'Revive 1 (300)'); spent += 300;
   const got1 = got;
   collect(350);
   ok(got > got1 && crashNow(r), 'nach Revive weiter gesammelt, Absturz 2');
   const g2 = bank();
   ok(g2.added === got - got1, 'Game Over 2: nur die seit dem Revive gesammelten Münzen (' + g2.added + ')');
-  ok(mainRevive(pr, r), 'Revive 2 (400)'); spent += 400;
+  ok(mainRevive(pr, r), 'Revive 2 (600)'); spent += 600;
   collect(250);
   const g3 = bank(); // Beenden über das Pausenmenü
   ok(added === got && r.coins === got && r.banked === got, `Summe aller Buchungen = gesammelte Münzen (${added} / ${got})`);
@@ -1233,31 +1246,31 @@ function testReviveLifecycle() {
   ok(a.jumpBuf === 0.1 && a.crashKind === null, 'clearAhead ohne vorherigen Absturz lässt den Spielerzustand in Ruhe');
 
   // Revive-Kosten und Limit
-  eq(L.reviveCost(0), 200, 'Revive-Kosten 1: 200');
-  eq(L.reviveCost(1), 400, 'Revive-Kosten 2: 400 (verdoppelt)');
-  eq(L.reviveCost(-3), 200, 'negativer Zähler -> 200');
+  eq(L.reviveCost(0), 300, 'Revive-Kosten 1: 300');
+  eq(L.reviveCost(1), 600, 'Revive-Kosten 2: 600 (verdoppelt)');
+  eq(L.reviveCost(-3), 300, 'negativer Zähler -> 300');
   const rich = L.createProfile();
   rich.coins = 1e6;
   ok(!L.canRevive(rich, 2) && L.spendRevive(rich, 2) === null && rich.coins === 1e6, 'max. 2 Revives, auch mit genug Münzen');
   // reviveRun: alles in einem Schritt, gleiches Ergebnis wie der main.js-Ablauf
   const rp = L.createProfile();
-  rp.coins = 650;
+  rp.coins = 950;
   const rr = bareRun(94, 14);
   eq(L.reviveRun(rp, rr), null, 'reviveRun: nur nach Absturz');
   ok(crashNow(rr), 'reviveRun: Absturz 1');
-  ok(L.reviveRun(rp, rr) === 200 && rp.coins === 450 && rr.revives === 1 && !rr.dead && rr.invuln === 2 && rr.crashKind === null && rr.shake === 0, 'reviveRun 1: 200, lebt, 2 s unverwundbar');
+  ok(L.reviveRun(rp, rr) === 300 && rp.coins === 650 && rr.revives === 1 && !rr.dead && rr.invuln === 2 && rr.crashKind === null && rr.shake === 0, 'reviveRun 1: 300, lebt, 2 s unverwundbar');
   step(rr, 2.1);
   ok(crashNow(rr), 'reviveRun: Absturz 2');
-  ok(L.reviveRun(rp, rr) === 400 && rp.coins === 50 && rr.revives === 2, 'reviveRun 2: 400');
+  ok(L.reviveRun(rp, rr) === 600 && rp.coins === 50 && rr.revives === 2, 'reviveRun 2: 600');
   step(rr, 2.1);
   ok(crashNow(rr), 'reviveRun: Absturz 3');
   rp.coins = 1e5;
   ok(L.reviveRun(rp, rr) === null && rr.dead && rp.coins === 1e5 && rr.revives === 2, 'kein 3. Revive, nichts abgebucht');
   const pp = L.createProfile();
-  pp.coins = 199;
+  pp.coins = 299;
   const rpoor = bareRun(98, 14);
   crashNow(rpoor);
-  ok(L.reviveRun(pp, rpoor) === null && rpoor.dead && pp.coins === 199, 'zu wenig Münzen: kein Revive, nichts abgebucht');
+  ok(L.reviveRun(pp, rpoor) === null && rpoor.dead && pp.coins === 299, 'zu wenig Münzen: kein Revive, nichts abgebucht');
   const twin = () => { const x = L.createRun(L.createProfile(), { seed: 777 }); runTo(x, 1500); crashNow(x); x.profile.coins = 1000; return x; };
   const tA = twin(), tB = twin();
   mainRevive(tA.profile, tA);
@@ -1594,7 +1607,7 @@ function testVariants() {
   Object.assign(addObs(rv, 'low', 1, 6), { variant: 'croc' });
   step(rv, 1.0);
   ok(rv.dead && rv.crashVariant === 'croc' && rv.crashLane === 1 && rv.crashZ > 0, 'vor dem Revive: Absturzgrund Krokodil');
-  ok(L.reviveRun(p, rv) === 200 && !rv.dead && rv.crashKind === null && rv.crashVariant === null && rv.crashLane === null && rv.crashZ === null,
+  ok(L.reviveRun(p, rv) === 300 && !rv.dead && rv.crashKind === null && rv.crashVariant === null && rv.crashLane === null && rv.crashZ === null,
     'reviveRun löscht crashKind/crashVariant/crashLane/crashZ');
   step(rv, 2.1);
   rv.lane = rv.targetLane = 0;

@@ -6,13 +6,15 @@ export const SAVE_VERSION = 1;
 export const LANES = 3;
 export const LANE_WIDTH = 2.2;          // Meter je Spur
 export const SPEED_START = 10;          // m/s
-export const SPEED_MAX = 26;
-export const SPEED_GROWTH = 0.005;      // m/s pro Meter -> Cap ab ~3200 m (ca. 3 Min)
+export const SPEED_FAST = 26;           // ab hier bleiben Sprung- und Rutschdauer konstant
+export const SPEED_GROWTH = 0.00625;    // m/s pro Meter -> 26 m/s ab 2560 m, dann asymptotisch Richtung SPEED_LIMIT
+export const SPEED_LIMIT = 42;          // asymptotisch, kein harter Stopp
+const FAST_DISTANCE = (SPEED_FAST - SPEED_START) / SPEED_GROWTH; // 2560 m
 export const LANE_TIME = 0.15;          // Sekunden je Spur (2-Spur-Wechsel ~0.3 s)
 // Generator-Zeitbudget (Fairness): Reaktion + Wischgeste nach dem Passieren der vorigen Reihe
 export const REACT_TIME = 0.5;
 export const LANE_PLAN_TIME = 0.2;      // je zu wechselnder Spur (Geste + Weg)
-export const MIN_ROW_TIME = 0.65;       // Mindestabstand zweier Reihen in Sekunden (auch bei 26 m/s)
+export const MIN_ROW_TIME = 0.65;       // Mindestabstand zweier Reihen in Sekunden (auch bei Höchsttempo)
 export const COMBO_TIME = 0.1;          // Zuschlag: Spurwechsel UND Sprung/Rutschen
 export const JUMP_PEAK = 1.6;
 export const JUMP_TIME = 0.65;          // Flugdauer bei Starttempo
@@ -53,7 +55,7 @@ export const CLEAR_AHEAD = 42;          // Revive: Hindernisse vor dem Spieler e
 export const REVIVE_INVULN = 2;         // Revive: Sekunden Unverwundbarkeit (main.js setzt run.invuln = 2)
 export const CLEAR_MARGIN = 2;          // Revive: Meter über die Unverwundbarkeits-Strecke hinaus freiräumen
 export const MAX_FRAME_DT = 0.1;        // längere Frames (Ruckler) werden gekappt -> kurze Zeitlupe statt Sprung
-export const MAX_SUBSTEP = 1 / 60;      // Unterschritte: max. 0.43 m je Schritt bei 26 m/s, kein Tunneln
+export const MAX_SUBSTEP = 1 / 60;      // Unterschritte: max. 0.7 m je Schritt bei 42 m/s, kein Tunneln
 
 // ---------- Power-ups ----------
 export const POWERUPS = [
@@ -73,21 +75,21 @@ export const POWERUP_EVERY = [480, 780];   // danach alle so vielen Meter
 // ---------- Shop ----------
 export const SKINS = [
   { id: 'entdecker', name: 'Entdecker', cost: 0, desc: 'Khaki-Farben und ein Hut' },
-  { id: 'affe', name: 'Äffchen', cost: 500, desc: 'Ohren und ein Schwänzchen' },
-  { id: 'frosch', name: 'Frosch', cost: 1000, desc: 'Grün mit großen Augen' },
-  { id: 'tiger', name: 'Tigerkind', cost: 2000, desc: 'Streifen und spitze Ohren' },
-  { id: 'pirat', name: 'Pirat', cost: 3500, desc: 'Bandana, Augenklappe und Bart' },
-  { id: 'ninja', name: 'Ninja', cost: 5000, desc: 'Schwarz mit rotem Stirnband' },
-  { id: 'roboter', name: 'Roboter', cost: 8000, desc: 'Metall mit Antenne' },
-  { id: 'gold', name: 'Goldener Entdecker', cost: 15000, desc: 'Goldene Rüstung' }
+  { id: 'affe', name: 'Äffchen', cost: 1000, desc: 'Ohren und ein Schwänzchen' },
+  { id: 'frosch', name: 'Frosch', cost: 2000, desc: 'Grün mit großen Augen' },
+  { id: 'tiger', name: 'Tigerkind', cost: 4000, desc: 'Streifen und spitze Ohren' },
+  { id: 'pirat', name: 'Pirat', cost: 7000, desc: 'Bandana, Augenklappe und Bart' },
+  { id: 'ninja', name: 'Ninja', cost: 10000, desc: 'Schwarz mit rotem Stirnband' },
+  { id: 'roboter', name: 'Roboter', cost: 16000, desc: 'Metall mit Antenne' },
+  { id: 'gold', name: 'Goldener Entdecker', cost: 30000, desc: 'Goldene Rüstung' }
 ];
 const SKIN_BY_ID = Object.create(null);
 for (const s of SKINS) SKIN_BY_ID[s.id] = s;
-export const UPGRADE_COSTS = [300, 700, 1500, 3000, 6000];
+export const UPGRADE_COSTS = [600, 1400, 3000, 6000, 12000];
 export const WORLDS = [
   { id: 'dschungel', name: 'Dschungel', cost: 0, desc: 'Üppiger Regenwald' },
-  { id: 'abend', name: 'Abenddämmerung', cost: 3000, desc: 'Orangener Himmel und Glühwürmchen' },
-  { id: 'tempel', name: 'Tempelruinen', cost: 7500, desc: 'Steinerne Ruinen und Statuen' }
+  { id: 'abend', name: 'Abenddämmerung', cost: 6000, desc: 'Orangener Himmel und Glühwürmchen' },
+  { id: 'tempel', name: 'Tempelruinen', cost: 15000, desc: 'Steinerne Ruinen und Statuen' }
 ];
 const WORLD_BY_ID = Object.create(null);
 for (const w of WORLDS) WORLD_BY_ID[w.id] = w;
@@ -219,7 +221,7 @@ export function selectWorld(p, id) {
 }
 
 // ---------- Revive ----------
-export const REVIVE_BASE = 200;
+export const REVIVE_BASE = 300;
 export const REVIVE_MAX = 2;
 export function reviveCost(revivesUsed) { return REVIVE_BASE * Math.pow(2, Math.max(0, revivesUsed | 0)); }
 export function canRevive(p, revivesUsed) {
@@ -250,13 +252,17 @@ const clamp01 = x => Math.max(0, Math.min(1, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 
 export function speedAt(distance) {
-  return Math.min(SPEED_MAX, SPEED_START + Math.max(0, distance) * SPEED_GROWTH);
+  const z = Math.max(0, distance);
+  if (z <= FAST_DISTANCE) return SPEED_START + z * SPEED_GROWTH;
+  const extra = (z - FAST_DISTANCE) * SPEED_GROWTH;
+  const range = SPEED_LIMIT - SPEED_FAST;
+  return SPEED_FAST + range * extra / (range + extra);
 }
 export const laneIndex = lane => Math.max(0, Math.min(LANES - 1, Math.round(lane)));
 export const laneToX = lane => (lane - (LANES - 1) / 2) * LANE_WIDTH;
 
-// Sprung-/Rutschdauer skaliert leicht mit dem Tempo (10 m/s -> 0.65 s / 0.7 s, 26 m/s -> 0.56 s / 0.6 s)
-const speedK = speed => clamp01((speed - SPEED_START) / (SPEED_MAX - SPEED_START));
+// Sprung-/Rutschdauer skaliert leicht mit dem Tempo (10 m/s -> 0.65 s / 0.7 s, ab 26 m/s konstant 0.56 s / 0.6 s)
+const speedK = speed => clamp01((speed - SPEED_START) / (SPEED_FAST - SPEED_START));
 export function jumpTimeAt(speed) { return lerp(JUMP_TIME, JUMP_TIME_FAST, speedK(speed)); }
 export function slideTimeAt(speed) { return lerp(SLIDE_TIME, SLIDE_TIME_FAST, speedK(speed)); }
 // Münzabstand in Metern: bei hohem Tempo etwas weiter, damit Münzen/Sekunde nicht explodieren
@@ -328,6 +334,8 @@ export function transitionTime(fromType, toType, shift, speed) {
   const aF = laneAction(fromType), aT = laneAction(toType);
   let t = MIN_ROW_TIME;
   if (shift > 0) t = Math.max(t, REACT_TIME + shift * LANE_PLAN_TIME + 0.1 + (aT !== 'none' ? COMBO_TIME : 0));
+  // Zwei Wischer: Die Mittelspur muss vor dem Abprallfenster noch erreichbar sein, auch bei 30 fps.
+  if (shift === 2) t += 0.1;
   if (aT !== 'none') t = Math.max(t, REACT_TIME + 0.15);
   if (aF === 'jump' && aT === 'jump') t = Math.max(t, jumpTimeAt(speed) + 0.15);   // landen + neu springen
   if (aF === 'slide' && aT === 'jump') t = Math.max(t, jumpTimeAt(speed) / 2 + 0.35);
@@ -344,7 +352,11 @@ export function rowGapTime(prevLanes, nextLanes, speed) {
   return worst;
 }
 
-export function difficultyAt(z) { return clamp01((z - 150) / 2350); }
+export function difficultyAt(z) {
+  if (z <= 2000) return clamp01((z - 150) / 1850);
+  const extra = z - 2000;
+  return 1 + 0.3 * extra / (extra + 4000);
+}
 
 function randType(run, z) {
   const r = rnd(run);
@@ -355,7 +367,7 @@ function randType(run, z) {
 }
 const ROW = (lanes, extra) => Object.assign({ lanes }, extra || {});
 
-// Muster: min = ab Meter, w = Gewicht abhängig von Schwierigkeit d (0..1)
+// Muster: min = ab Meter, w = Gewicht abhängig von Schwierigkeit d (0..1, darüber hinaus wachsend)
 const PATTERNS = [
   { id: 'single', min: 0, w: d => 3.2 - 2.4 * d, make(run, z) {
     const lanes = EMPTY_ROW.slice();
@@ -403,7 +415,7 @@ const PATTERNS = [
     if (lanes[0] === lanes[1] && lanes[1] === lanes[2]) lanes[irand(run, 3)] = lanes[0] === 'low' ? 'high' : 'low';
     return [ROW(lanes)];
   } },
-  { id: 'stagger', min: 700, w: d => 0.6 + 1.0 * d, make(run, z) {
+  { id: 'stagger', min: 700, w: d => 0.6 + d + 3 * Math.max(0, d - 1), make(run, z) {
     // versetzte BLOCK-Wände mit je einer Lücke (Slalom)
     const d = difficultyAt(z);
     const n = 2 + (rnd(run) < 0.4 + 0.3 * d ? 1 : 0);
@@ -421,7 +433,7 @@ const PATTERNS = [
     }
     return rows;
   } },
-  { id: 'blockMix', min: 800, w: () => 1.0, make(run) {
+  { id: 'blockMix', min: 800, w: d => 1 + 3 * Math.max(0, d - 1), make(run) {
     // BLOCK + HIGH/LOW gemischt, keine ganz freie Spur
     const lanes = [0, 1, 2].map(() => (rnd(run) < 0.5 ? 'low' : 'high'));
     const nb = rnd(run) < 0.5 ? 1 : 2;
@@ -453,7 +465,8 @@ function planPattern(run, z) {
     // ruhige Strecke mit Münz-Belohnung
     run.nextCalmZ = z + 520 + rnd(run) * 300;
     run.lastPattern = 'calm';
-    run.queue.push(ROW(EMPTY_ROW.slice(), { calm: 2.4 + rnd(run) * 1.0 }));
+    const late = Math.max(0, difficultyAt(z) - 1);
+    run.queue.push(ROW(EMPTY_ROW.slice(), { calm: 2.4 + rnd(run) - 2 * late }));
     return;
   }
   const d = difficultyAt(z);
@@ -493,12 +506,14 @@ function genRow(run) {
   } else {
     const v0 = run.fixedSpeed || speedAt(prevZ);
     const req = rowGapTime(prevLanes, lanes, v0);
-    const d = difficultyAt(prevZ);
+    const difficulty = difficultyAt(prevZ);
+    const d = Math.min(1, difficulty);
+    const late = (difficulty - d) / 0.3;
     if (spec.calm) gapT = Math.max(req, spec.calm);
     else if (spec.tight) gapT = req + (1 - d) * 0.2 + rnd(run) * 0.08;
-    else gapT = req + lerp(0.75, 0.12, d) + rnd(run) * lerp(0.55, 0.35, d) + (spec.rest ? 0.3 + rnd(run) * 0.4 : 0);
-    // Tempo am Ende der Lücke ist höher -> konservativ damit rechnen (Zeit wird eher länger)
-    v = run.fixedSpeed || speedAt(prevZ + v0 * gapT);
+    else gapT = req + (lerp(0.75, 0.12, d) + rnd(run) * lerp(0.55, 0.35, d)) * (1 - 0.8 * late) + (spec.rest ? 0.3 + rnd(run) * 0.4 : 0);
+    // Selbst bei maximalem Tempo liegt die nächste Reihe nicht weiter entfernt.
+    v = run.fixedSpeed || speedAt(prevZ + SPEED_LIMIT * gapT);
     z = prevZ + v * gapT;
   }
   const empty = lanes.every(t => !t);
