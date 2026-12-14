@@ -316,6 +316,34 @@ svg { flex: none; }
 .stat-pill b { font-size: clamp(19px, 5vw, 24px); font-weight: 900; display: inline-flex; align-items: center; gap: 5px; }
 .stat-pill.coins b { color: var(--gold); }
 
+/* Modus Normal | Brutal (wie "Finisher" in Shadow Duel): Segment-Schalter unter den Werten. Sitzt im Kopfbereich,
+   damit der Bedienblock unten nicht hoeher wird (world.js showcaseFrame rahmt die Figur darueber ein). */
+.mode-pick { display: flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; }
+.mode-lbl { font-size: 11px; font-weight: 800; letter-spacing: 1.4px; text-transform: uppercase; color: #cfeec0; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
+.seg {
+  display: inline-flex; gap: 3px; padding: 3px; border-radius: 15px; min-width: 0;
+  background: var(--glass); border: 1px solid var(--line);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 3px 12px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.1);
+  transition: border-color .2s;
+}
+.seg-btn {
+  min-width: 88px; min-height: 44px; padding: 3px 12px; border: 0; border-radius: 12px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  background: transparent; color: #d8f0cc; cursor: pointer; line-height: 1.1; white-space: nowrap;
+  transition: background .15s, color .15s, transform .08s;
+}
+.seg-btn b { display: inline-flex; align-items: center; gap: 3px; font-size: 15px; font-weight: 900; letter-spacing: .3px; }
+.seg-btn small { font-size: 10.5px; font-weight: 700; opacity: .75; }
+.seg-btn svg { width: 13px; height: 13px; color: #ff5a48; filter: drop-shadow(0 1px 1px rgba(0,0,0,.4)); }
+.seg-btn:active { transform: scale(.96); }
+.seg-btn:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.seg-btn.on { background: linear-gradient(180deg, #a6ec78, #5fbf45); color: #0f3410; box-shadow: 0 2px 0 #2a6e25, inset 0 1px 0 rgba(255,255,255,.4); }
+.seg-btn.on small { opacity: .85; }
+.seg-btn.red.on { background: linear-gradient(180deg, #ff6b57, #d42a20 55%, #9b0f17); color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,.35); box-shadow: 0 2px 0 #5c0a0e, inset 0 1px 0 rgba(255,255,255,.3); }
+.seg-btn.red.on svg { color: #fff; }
+.mode-pick.brutal .seg { border-color: rgba(255, 96, 80, .55); }
+
 .btn.play { width: 100%; font-size: clamp(24px, 6.6vw, 32px); letter-spacing: 1.5px; min-height: clamp(58px, 8.4vmin, 72px); }
 .play-ic { display: inline-flex; }
 .btn.play::after {
@@ -442,6 +470,20 @@ svg { flex: none; }
 .over-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .over-row .retry { grid-column: 1 / -1; min-height: 56px; font-size: 20px; }
 .over-row .btn { padding: 10px 8px; }
+/* Modus Brutal: Panel dunkelrot, Titel blutrot ("Gefressen!", "Verschlungen!" ...), Blutklecks statt Blatt */
+.panel.over.gore {
+  background: linear-gradient(180deg, rgba(62, 22, 20, .96), rgba(26, 9, 9, .97));
+  border-color: rgba(255, 98, 80, .3);
+}
+.panel.over.gore::before {
+  opacity: .5;
+  background: radial-gradient(circle at 50% 50%, #8e0f18 0 38%, transparent 39%),
+              radial-gradient(circle at 18% 30%, #8e0f18 0 9%, transparent 10%),
+              radial-gradient(circle at 80% 72%, #8e0f18 0 7%, transparent 8%),
+              radial-gradient(circle at 30% 82%, #8e0f18 0 5%, transparent 6%);
+}
+.panel.over.gore h2 { color: #ff5545; text-shadow: 0 3px 0 #4a0508, 0 6px 16px rgba(0,0,0,.55); }
+.panel.over.gore .ostat .lbl { color: #f0c2b8; }
 
 /* =========================================================
    Shop (Vorschau oben/links, Liste unten/rechts)
@@ -591,7 +633,8 @@ html[data-ui="shop"] #scene { transform: translateY(-21%); }
 .demo.lr .fing { animation: swipe-lr 1.6s ease-in-out infinite; }
 .demo.up .fing { animation: swipe-up 1.4s ease-in-out infinite; }
 .demo.down .fing { animation: swipe-down 1.4s ease-in-out infinite; }
-.tut-note { font-size: 13px; color: #cfe5c2; }
+.tut-note { font-size: 13px; color: #cfe5c2; text-wrap: balance; }
+.tut-note .nw { white-space: nowrap; }
 .tut-card .btn { width: min(100%, 280px); }
 
 /* =========================================================
@@ -637,6 +680,37 @@ html[data-ui="shop"] #scene { transform: translateY(-21%); }
 .toast.bad { border-color: rgba(255, 107, 85, .8); background: rgba(60, 16, 10, .92); }
 .toast.bad svg { color: var(--coral); }
 .toast.out { opacity: 0; transform: translateY(-8px); }
+
+/* =========================================================
+   Blut-Overlay (nur Modus Brutal, hud.bloodSplat()): erstes Kind von #hud -> unter Lauf-HUD und Panels
+   ========================================================= */
+.blood-fx { position: absolute; inset: 0; overflow: hidden; pointer-events: none !important; visibility: hidden; opacity: 0; }
+.blood-fx.on { visibility: visible; opacity: 1; animation: blood-life 1.5s linear forwards; }
+.blood-fx::before {
+  content: ""; position: absolute; inset: 0;
+  background: radial-gradient(ellipse at 50% 56%, rgba(120, 0, 8, 0) 40%, rgba(110, 0, 8, .34) 74%, rgba(78, 0, 6, .7) 100%);
+}
+.blood-fx.on::after { content: ""; position: absolute; inset: 0; background: rgba(205, 12, 22, .42); animation: blood-flash .4s ease-out forwards; }
+.blood-fx .spl { position: absolute; transform: translate(-50%, -50%) rotate(var(--r)); }
+.blood-fx .spl svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.blood-fx.on .spl { animation: splat-in .24s cubic-bezier(.2, 1.5, .4, 1) var(--d) both; }
+.blood-fx .drip {
+  position: absolute; width: 2.3vmin; margin-left: -1.15vmin; border-radius: 0 0 1.2vmin 1.2vmin;
+  background: linear-gradient(90deg, #7a0912, #a5121c 45%, #7a0912);
+}
+.blood-fx .drip::after {
+  content: ""; position: absolute; left: 50%; bottom: -2.2vmin; width: 3.6vmin; height: 4vmin; margin-left: -1.8vmin;
+  border-radius: 50% 50% 50% 50% / 38% 38% 62% 62%; background: #a5121c;
+}
+.blood-fx.on .drip { animation: drip-run .9s cubic-bezier(.3, .6, .5, 1) var(--d) both; }
+@keyframes blood-life { 0%, 62% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes blood-flash { from { opacity: 1; } to { opacity: 0; } }
+@keyframes splat-in {
+  from { transform: translate(-50%, -50%) rotate(var(--r)) scale(.15); opacity: 0; }
+  55% { opacity: 1; }
+  to { transform: translate(-50%, -50%) rotate(var(--r)) scale(1); opacity: 1; }
+}
+@keyframes drip-run { from { height: 0; } }
 
 /* ---------- Fatal ---------- */
 .fatal {
@@ -711,6 +785,12 @@ html[data-ui="shop"] #scene { transform: translateY(-21%); }
 /* sehr niedrig hochkant (z. B. iPhone SE mit Safari-Leisten): Wisch-Hilfe weglassen, die Figur hat Vorrang */
 @media (max-aspect-ratio: 5/4) and (max-height: 600px) {
   .howto { display: none; }
+  /* Kopf etwas kompakter, damit der Modus-Schalter ueber dem Hut der Figur bleibt (z. B. 375×548) */
+  .menu-top { gap: 6px; }
+  .game-title .t1 { font-size: 38px; font-size: min(38px, 14.6cqi); }
+  .game-title .t2 { font-size: 25px; font-size: min(25px, 9.6cqi); }
+  .stat-pill { padding-top: 5px; padding-bottom: 6px; }
+  .seg { padding: 2px; }
 }
 
 /* Querformat (Telefon quer, iPad quer, Desktop): Titel links, Bedienung rechts, Figur in der Mitte */
@@ -801,6 +881,11 @@ html[data-ui="shop"] #scene { transform: translateY(-21%); }
   .howto { font-size: 14px; }
   .stat-pill { min-width: 150px; }
   .stat-pill .lbl { font-size: 12px; }
+  .mode-lbl { font-size: 12px; }
+  .seg-btn { min-width: 108px; min-height: 52px; }
+  .seg-btn b { font-size: 17px; }
+  .seg-btn small { font-size: 12px; }
+  .seg-btn svg { width: 15px; height: 15px; }
   .panel { width: min(440px, 100%); border-radius: 28px; }
   .panel.over { width: min(480px, 100%); }
   .skin-card { min-height: 88px; }
@@ -831,6 +916,9 @@ html[data-ui="shop"] #scene { transform: translateY(-21%); }
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
   .btn.play::after { display: none; }
   html[data-ui="shop"] #scene { transition: none; }
+  /* Blut: stehendes Bild ohne Aufblitzen, hud.js blendet es nach 0,9 s aus */
+  .blood-fx.on, .blood-fx.on .spl, .blood-fx.on .drip { animation: none !important; }
+  .blood-fx.on::after { display: none; }
 }
 
 /* Querformat: Power-ups unten links und kompakt, damit die Figur in der Mitte frei bleibt */

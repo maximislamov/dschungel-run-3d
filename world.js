@@ -1,6 +1,16 @@
 // Dschungel Run 3D - 3D-Welt (three.js). Alles Rendering hier; Spiellogik in logic.js.
 // Stil: low-poly, flat-shaded, Vertex-Farben. Fast alles ist instanziert (wenige Draw-Calls),
 // keine Allokationen pro Frame im Spielbetrieb.
+// Hindernis-Varianten (logic.js obstacleVariant): Baumstamm/Krokodil (LOW), Tor/Flugzeug/Adler (HIGH), Totem/Nashorn
+// (BLOCK). Absturz: Akteur ersetzt das Hindernis; Normal = umgehauen + Sternchen, Brutal (view.brutal) = Angriff mit Blut.
+// Test-Parameter (Spiel-URL): wdemo=1 (alle Typen + Power-ups voraus), wzoo=1 (alle 7 Varianten voraus, unverwundbar),
+// wattack=<log|croc|gate|plane|eagle|totem|rhino> (Variante direkt vor der Figur, Absturz wird erzwungen; mit shot.html
+// do=run&adv=<s>: Absturz ~0.23 s nach Beginn des Vorspulens, am Ende des Vorspulens friert der Ablauf ein -> adv = 0.23 +
+// gewuenschte Ablaufzeit; wzoo/wattack springen auf 470 m, dann ohne Erstlauf-Hinweise), brutal=1 (Brutal-
+// Darstellung erzwingen, main.js), wpose=jump|slide|dead, wskin=<id>, wlineup=1, wstats=1 (Render-Statistik im Fenstertitel),
+// wscene=high|pass|shield (+ wcam=side, wt=<s>, wkind=low|high|block oder croc|eagle|plane|rhino). Nur fuer Screenshots:
+// wfreeze=<m> (mit wzoo: Figur fest bei Zoo-Start + m), wdep=<s> (Abflug ueberholter Flieger bei diesem Alter anhalten),
+// wcamp=x,y,dz,tx,ty,dtz[,fov] (freie Kamera, z relativ zur Figur). wstats zeigt auch Absturz-/Blut-Zustand.
 import * as THREE from 'three';
 import * as L from './logic.js';
 
@@ -11,7 +21,7 @@ const PATH_HALF = 3.55;    // halbe Wegbreite (3 Spuren a 2.2 m + Rand)
 const COIN_CAP = 160;
 const OBS_CAP = 48;
 const PU_CAP = 8;
-const PART_CAP = 180;
+const PART_CAP = 320;
 const MOTES = 70;
 const MAX_DPR = 2;
 const PI = Math.PI, TAU = Math.PI * 2;
@@ -737,6 +747,313 @@ function blockGlowGeo() {
   return b.build();
 }
 
+// ---------- Tier-Varianten (logic.js: OBSTACLE_VARIANTS) ----------
+// Gleiche Regeln und Hitboxen wie die klassischen Hindernisse: Krokodil = LOW (springen), Adler/Flugzeug =
+// HIGH (rutschen), Nashorn = BLOCK (Spur wechseln). Bewegliche Teile (Oberkiefer, Fluegel, Propeller, Kopf)
+// sind eigene Geometrien mit dem Gelenk im Ursprung: im Lauf eigene InstancedMeshes, beim Absturz Teile
+// eines Akteurs (Gruppen-Hierarchie), der das getroffene Hindernis ersetzt. Alle schauen nach +z (zur Figur,
+// im Spiel um PI gedreht) und bleiben in ihrer Spur (|x| < 1.1 m).
+const TAPER6 = new THREE.CylinderGeometry(0.55, 1, 1, 6); // verjuengt (oben schmal)
+const TAPER10 = new THREE.CylinderGeometry(0.3, 1, 1, 10);
+const CONE8 = new THREE.ConeGeometry(1, 1, 8);
+const BLOOD_C = '#b0100f', BLOOD_D = '#7c0707';
+// LOW: Krokodil liegt quer in der Spur (Kopf +x, Schwanz -x, |x| <= 1.05), Flanke +z zur Figur. Rumpf ~0.69 m,
+// Rueckenschuppen ~0.82 m. Der Oberkiefer (Gelenk CROC_HINGE, dreht um z) oeffnet sich langsam.
+const CROC_HINGE = [0.5, 0.26, 0];
+const CC = { g: '#4f7d2b', gd: '#36561f', gl: '#68983a', belly: '#d2c98a', tooth: '#f7f2e0', mouth: '#d64f5d', eye: '#ffd23a' };
+const crocTop = x => 0.36 + 0.33 * Math.sqrt(Math.max(0, 1 - Math.pow((x + 0.05) / 0.6, 2)));
+function crocBodyGeo() {
+  const b = new GB(0.08);
+  b.ao = 0.3;
+  b.add(SPH6, CC.g, -0.05, 0.36, 0, 0, 0, 0, 0.6, 0.33, 0.42);         // Rumpf
+  b.add(SPH6, CC.g, 0.36, 0.33, 0, 0, 0, 0, 0.27, 0.27, 0.32);         // Schultern/Hals
+  b.add(SPH6, CC.g, -0.5, 0.3, 0, 0, 0, 0, 0.28, 0.25, 0.33);          // Huefte
+  b.ao = 0;
+  b.add(SPH6, CC.belly, -0.03, 0.18, 0, 0, 0, 0, 0.56, 0.15, 0.37);    // Bauch
+  b.add(CONE6, CC.g, -0.76, 0.24, 0, 0, 0, PI / 2, 0.22, 0.58, 0.18);  // Schwanz (Spitze x -1.05)
+  for (let x = -0.5; x <= 0.37; x += 0.124) for (const s of [-1, 1]) b.add(CONE4, CC.gd, x, crocTop(x) - 0.015, s * 0.12, 0, 0.4, 0, 0.06, 0.15, 0.06); // Rueckenschuppen
+  for (let i = 0; i < 5; i++) { const x = -0.52 - i * 0.1; b.add(CONE4, CC.gd, x, 0.24 + 0.22 * (x + 1.05) / 0.58, 0, 0, 0.4, 0, 0.04, 0.11 - i * 0.015, 0.04); }
+  for (const lx of [0.3, -0.44]) for (const s of [-1, 1]) { // Beine seitlich gespreizt, Krallen
+    b.stick(CYL5, CC.gd, lx, 0.24, s * 0.3, lx + 0.06, 0.05, s * 0.52, 0.075);
+    b.add(SPH6, CC.g, lx + 0.08, 0.04, s * 0.54, 0, 0, 0, 0.11, 0.04, 0.09);
+    for (let k = -1; k <= 1; k++) b.add(CONE4, CC.tooth, lx + 0.19, 0.035, s * 0.54 + k * 0.045, 0, 0, -PI / 2, 0.017, 0.08, 0.017);
+  }
+  // Unterkiefer liegt am Boden (x 0.49..1.05): rosa Maul, Zunge, Zaehne nach oben
+  b.add(TAPER6, CC.gl, 0.77, 0.1, 0, 0, 0, -PI / 2, 0.1, 0.56, 0.2);
+  b.add(BOX, CC.mouth, 0.76, 0.188, 0, 0, 0, -0.07, 0.48, 0.014, 0.26);
+  b.add(SPH6, '#b8323f', 0.66, 0.195, 0, 0, 0, 0, 0.15, 0.03, 0.1);
+  for (let k = 0; k < 6; k++) for (const s of [-1, 1]) b.add(CONE4, CC.tooth, 0.58 + k * 0.08, 0.215 - k * 0.007, s * (0.17 - k * 0.014), 0, 0, 0, 0.027, 0.09, 0.027);
+  return b.build();
+}
+function crocJawGeo() { // Oberkiefer, Ursprung = CROC_HINGE
+  const b = new GB(0.08);
+  b.add(SPH6, CC.g, 0.04, 0.09, 0, 0, 0, 0, 0.17, 0.15, 0.23);            // Hinterkopf
+  b.add(TAPER6, CC.g, 0.28, 0.045, 0, 0, 0, -PI / 2, 0.085, 0.54, 0.2);   // Schnauze bis x 1.05
+  b.add(TAPER6, CC.gd, 0.25, 0.105, 0, 0, 0, -PI / 2, 0.035, 0.42, 0.1);  // Nasenruecken
+  b.add(BOX, CC.mouth, 0.28, -0.03, 0, 0, 0, 0, 0.46, 0.014, 0.25);       // Gaumen
+  for (const s of [-1, 1]) {
+    b.add(SPH6, CC.gd, 0.08, 0.17, s * 0.1, 0, 0, 0, 0.085, 0.08, 0.08);     // Augenhoecker
+    b.add(SPH6, CC.eye, 0.1, 0.185, s * 0.13, 0, 0, 0, 0.062, 0.062, 0.055); // Auge
+    b.add(BOX, '#140c06', 0.118, 0.185, s * 0.183, 0, 0, 0, 0.02, 0.075, 0.014); // Schlitzpupille
+    b.add(BOX, CC.gd, 0.1, 0.245, s * 0.13, 0, 0, 0, 0.14, 0.03, 0.075);         // Braue
+    b.add(SPH6, '#140c06', 0.5, 0.095, s * 0.042, 0, 0, 0, 0.024, 0.016, 0.024); // Nasenloch
+  }
+  for (let k = 0; k < 6; k++) for (const s of [-1, 1]) b.add(CONE4, CC.tooth, 0.1 + k * 0.08, -0.05, s * (0.175 - k * 0.014), PI, 0, 0, 0.027, 0.09, 0.027);
+  return b.build();
+}
+function crocBloodGeo(upper) { // Blut an Zaehnen/Lippen (nur Akteur, Brutal)
+  const b = new GB(0.12);
+  for (let k = 0; k < 6; k++) for (const s of [-1, 1]) {
+    if (upper) b.add(ICO, k % 2 ? BLOOD_C : BLOOD_D, 0.1 + k * 0.08, -0.09, s * (0.175 - k * 0.014), 0, k, 0, 0.032, 0.045, 0.032);
+    else b.add(ICO, k % 2 ? BLOOD_C : BLOOD_D, 0.58 + k * 0.08, 0.25, s * (0.17 - k * 0.014), 0, k, 0, 0.032, 0.045, 0.032);
+  }
+  for (let i = 0; i < 5; i++) {
+    const s = i % 2 ? 1 : -1;
+    if (upper) { b.add(ICO, BLOOD_C, 0.12 + i * 0.09, -0.035, s * 0.19, 0, i, 0, 0.06, 0.035, 0.05); b.add(CONE4, BLOOD_D, 0.15 + i * 0.08, -0.12, s * 0.16, PI, 0, 0, 0.016, 0.1, 0.016); }
+    else b.add(ICO, BLOOD_D, 0.62 + i * 0.1, 0.17, s * 0.19, 0, i, 0, 0.06, 0.05, 0.04);
+  }
+  if (upper) b.add(BOX, BLOOD_D, 0.28, -0.04, 0, 0, 0, 0, 0.42, 0.01, 0.22);
+  else b.add(BOX, BLOOD_C, 0.76, 0.198, 0, 0, 0, -0.07, 0.46, 0.01, 0.24);
+  return b.build();
+}
+// HIGH: Adler in Kopfhoehe (Ursprung = Koerpermitte, im Spiel auf EAGLE_Y). Krallen ~1.25 m, Fluegelspitzen
+// beim Abschlag >= ~1.4 m, Spannweite <= 2.16 m. Fluegel eigenes Teil (rechts; links gespiegelt).
+const EAGLE_Y = 1.74, EAGLE_S = 1.4, EAGLE_SH = [0.16, 0.085, 0.03], EAGLE_WP = 0.45; // WP: Fluegel vorn gesenkt (Sturzflug, Oberseite zur Kamera)
+const EC = { body: '#4e321d', chest: '#664226', wing: '#5e3d22', cov: '#9a7040', tip: '#22170e', head: '#f6f3ea', beak: '#ffb21e', leg: '#f2c13a', claw: '#1b140e', eye: '#ffd23a' };
+function eagleBodyGeo() {
+  const b = new GB(0.07);
+  b.push(0, 0, 0, 0, 0, 0, EAGLE_S);
+  b.add(SPH6, EC.body, 0, 0, -0.04, 0, 0, 0, 0.19, 0.18, 0.4);        // Rumpf
+  b.add(SPH6, EC.chest, 0, -0.05, 0.12, 0, 0, 0, 0.16, 0.15, 0.2);    // Brust
+  b.add(SPH6, EC.head, 0, 0.04, 0.2, 0, 0, 0, 0.12, 0.11, 0.1);       // Hals
+  b.add(SPH6, EC.head, 0, 0.09, 0.31, 0, 0, 0, 0.13, 0.13, 0.15);     // Kopf (weiss)
+  b.add(CONE4, EC.beak, 0, 0.07, 0.49, PI / 2, PI / 4, 0, 0.055, 0.17, 0.045); // Schnabel
+  b.add(CONE4, EC.beak, 0, 0.025, 0.565, PI, PI / 4, 0, 0.022, 0.06, 0.022);   // Haken
+  for (const s of [-1, 1]) {
+    b.add(SPH6, EC.eye, s * 0.07, 0.13, 0.4, 0, 0, 0, 0.032);
+    b.add(SPH6, '#140d08', s * 0.08, 0.13, 0.425, 0, 0, 0, 0.017);
+    b.add(BOX, '#3a2a1a', s * 0.065, 0.168, 0.41, 0, 0, s * 0.45, 0.075, 0.018, 0.045); // boese Braue
+    b.add(SPH6, EC.body, s * 0.08, -0.12, 0.06, 0, 0, 0, 0.075, 0.08, 0.08);           // Hosen
+    b.stick(CYL5, EC.leg, s * 0.08, -0.15, 0.08, s * 0.09, -0.29, 0.17, 0.027);
+    for (let k = -1; k <= 1; k++) b.stick(CONE4, EC.claw, s * 0.09 + k * 0.03, -0.3, 0.18, s * 0.09 + k * 0.045, -0.37, 0.27, 0.014); // Krallen
+    b.stick(CONE4, EC.claw, s * 0.09, -0.3, 0.16, s * 0.09, -0.36, 0.09, 0.013);
+  }
+  for (let i = -2; i <= 2; i++) b.add(BOX, i % 2 ? EC.head : '#e6dfcf', i * 0.05, -0.01, -0.56, 0, i * 0.2, 0, 0.075, 0.02, 0.32); // Schwanzfaecher
+  b.pop();
+  return b.build();
+}
+function eagleWingGeo() { // rechter Fluegel, Gelenk im Ursprung, zeigt nach +x (Spitze <= x 0.93), breite Fluegelflaeche
+  const b = new GB(0.06);
+  b.add(BOX, EC.wing, 0.25, 0, -0.06, 0, 0, 0, 0.5, 0.05, 0.56);         // Armschwingen
+  b.add(BOX, EC.cov, 0.22, 0.026, 0.1, 0, 0, 0, 0.44, 0.04, 0.24);       // Deckfedern (hell)
+  b.add(BOX, EC.wing, 0.56, -0.004, -0.06, 0, 0.12, 0, 0.2, 0.045, 0.46); // Hand
+  b.add(BOX, EC.cov, 0.55, 0.02, 0.07, 0, 0.12, 0, 0.16, 0.03, 0.18);
+  for (let i = 0; i < 5; i++) { // gefingerte Handschwingen
+    b.push(0.62, -0.004 * i, 0.1 - i * 0.085, 0, -0.25 + i * 0.2, 0);
+    b.add(BOX, i % 2 ? EC.tip : '#33220f', 0.155, 0, 0, 0, 0, 0, 0.31, 0.026, 0.08);
+    b.pop();
+  }
+  return b.build();
+}
+function eagleBloodGeo() { // Krallen + Schnabel
+  const b = new GB(0.12);
+  b.push(0, 0, 0, 0, 0, 0, EAGLE_S);
+  for (const s of [-1, 1]) {
+    for (let k = -1; k <= 1; k++) b.add(ICO, k ? BLOOD_C : BLOOD_D, s * 0.09 + k * 0.04, -0.34, 0.23, 0, k, 0, 0.03, 0.035, 0.035);
+    b.add(CONE4, BLOOD_D, s * 0.09, -0.4, 0.22, PI, 0, 0, 0.012, 0.07, 0.012);
+  }
+  b.add(ICO, BLOOD_C, 0, 0.04, 0.55, 0, 0, 0, 0.04, 0.03, 0.035);
+  b.pop();
+  return b.build();
+}
+// HIGH: kleines Buschflugzeug, Nase +z (Ursprung = Rumpfachse, im Spiel auf PLANE_Y). Raeder >= ~1.17 m (auch
+// mit Wackeln), Seitenleitwerk ~2.1 m, Spannweite 1.98 m. Propeller eigenes Teil (Nabe PLANE_PROP, dreht um z).
+const PLANE_Y = 1.65, PLANE_PROP = [0, 0, 0.82];
+const PC = { body: '#d93a2b', stripe: '#f4efe2', wing: '#ffc93a', cowl: '#3a3b42', prop: '#4a3424', tire: '#1e1e1e', glass: '#9fdcff', strut: '#5a5a60' };
+function planeBodyGeo() {
+  const b = new GB(0.06);
+  b.add(CYL10, PC.body, 0, 0, 0.1, PI / 2, 0, 0, 0.21, 0.9, 0.21);           // Rumpf
+  b.add(TAPER10, PC.body, 0, 0.03, -0.62, -PI / 2, 0, 0, 0.2, 0.55, 0.19);   // Heck
+  b.add(CYL10, PC.stripe, 0, 0, -0.24, PI / 2, 0, 0, 0.214, 0.08, 0.214);    // weisser Ring
+  b.add(CYL10, PC.cowl, 0, 0, 0.62, PI / 2, 0, 0, 0.215, 0.18, 0.215);       // Motorhaube
+  b.add(CONE8, PC.stripe, 0, 0, 0.77, PI / 2, 0, 0, 0.075, 0.13, 0.075);     // Spinner
+  b.add(BOX, PC.glass, 0, 0.17, 0.27, -0.6, 0, 0, 0.3, 0.17, 0.03);          // Windschutzscheibe
+  for (const s of [-1, 1]) b.add(BOX, PC.glass, s * 0.205, 0.07, 0.08, 0, 0, 0, 0.02, 0.1, 0.22);
+  b.add(BOX, PC.wing, 0, 0.255, 0.12, 0, 0, 0, 1.98, 0.05, 0.4);             // Hochdecker-Fluegel
+  for (const s of [-1, 1]) {
+    b.add(BOX, PC.body, s * 0.92, 0.257, 0.12, 0, 0, 0, 0.14, 0.056, 0.405); // rote Fluegelspitzen
+    b.stick(CYL5, PC.strut, s * 0.17, -0.1, 0.12, s * 0.62, 0.235, 0.12, 0.016);
+    b.stick(CYL5, PC.strut, s * 0.1, -0.17, 0.32, s * 0.24, -0.33, 0.32, 0.02); // Fahrwerk
+    b.add(CYL10, PC.tire, s * 0.26, -0.355, 0.32, 0, 0, PI / 2, 0.075, 0.06, 0.075);
+    b.add(CYL10, '#c8c8c8', s * 0.293, -0.355, 0.32, 0, 0, PI / 2, 0.03, 0.01, 0.03);
+  }
+  b.add(BOX, PC.wing, 0, 0.05, -0.84, 0, 0, 0, 0.78, 0.035, 0.22);           // Hoehenleitwerk
+  b.add(BOX, PC.body, 0, 0.25, -0.86, 0, 0, 0, 0.035, 0.38, 0.24);           // Seitenleitwerk
+  b.add(BOX, PC.stripe, 0, 0.3, -0.9, 0, 0, 0, 0.04, 0.12, 0.14);
+  b.add(SPH6, PC.tire, 0, -0.1, -0.86, 0, 0, 0, 0.035);
+  return b.build();
+}
+function planePropGeo() {
+  const b = new GB(0.04);
+  b.add(BOX, PC.prop, 0, 0, 0, 0, 0, 0, 0.74, 0.075, 0.02);
+  for (const s of [-1, 1]) b.add(BOX, PC.wing, s * 0.335, 0, 0, 0, 0, 0, 0.07, 0.078, 0.024);
+  b.add(SPH6, PC.cowl, 0, 0, 0, 0, 0, 0, 0.045);
+  return b.build();
+}
+function planeBloodGeo() { // Spritzer auf Nase, Haube, Scheibe
+  const b = new GB(0.12);
+  for (let i = 0; i < 9; i++) {
+    const a = i / 9 * TAU, r = 0.1 + (i % 3) * 0.05;
+    b.add(ICO, i % 2 ? BLOOD_C : BLOOD_D, Math.cos(a) * r, Math.sin(a) * r, 0.72 - r * 0.25, 0, i, 0, 0.045, 0.045, 0.02);
+  }
+  for (let i = 0; i < 4; i++) b.add(ICO, BLOOD_C, -0.1 + i * 0.07, 0.17 + (i % 2) * 0.04, 0.29, -0.6, i, 0, 0.035, 0.03, 0.012);
+  for (const s of [-1, 1]) b.add(ICO, BLOOD_D, s * 0.4, 0.255, 0.33, 0, 0, 0, 0.08, 0.03, 0.02);
+  return b.build();
+}
+// BLOCK: Nashorn schaut zur Figur (+z), kompakt (z -1.15..0.7), breit ~1.45 m, Buckel/Horn >= 2.2 m
+// (Instanz-Skalierung ~1.1). Kopf eigenes Teil (Gelenk RHINO_NECK: nicken, schuetteln, Horn-Stoss).
+const RHINO_NECK = [0, 1.5, 0.26], RHINO_HORN = [0, 0.5, 0.21];
+const RC = { skin: '#8f8b84', dark: '#6f6b65', light: '#a8a49c', horn: '#efe5cf', nail: '#d9d0bd', ear: '#c99a8e' };
+function rhinoBodyGeo() {
+  const b = new GB(0.08);
+  for (const z of [0.1, -0.66]) for (const s of [-1, 1]) {
+    b.add(CYL7, RC.dark, s * 0.4, 0.48, z, 0, 0, 0, 0.19, 0.96, 0.19);           // Beine
+    b.add(CYL7, RC.dark, s * 0.4, 0.07, z + 0.02, 0, 0, 0, 0.215, 0.14, 0.215);  // Fuss
+    for (let k = -1; k <= 1; k++) b.add(BOX, RC.nail, s * 0.4 + k * 0.1, 0.055, z + 0.21, 0, k * 0.5, 0, 0.075, 0.08, 0.05);
+  }
+  b.ao = 0.25;
+  b.add(SPH6, RC.skin, 0, 1.28, -0.28, 0, 0, 0, 0.72, 0.62, 0.72);   // Rumpf
+  b.add(SPH6, RC.skin, 0, 1.58, -0.02, 0, 0, 0, 0.6, 0.52, 0.46);    // Schulterbuckel
+  b.add(SPH6, RC.skin, 0, 1.3, -0.72, 0, 0, 0, 0.64, 0.56, 0.4);     // Hinterteil
+  b.ao = 0;
+  b.add(SPH6, RC.dark, 0, 0.98, -0.3, 0, 0, 0, 0.64, 0.36, 0.66);    // Bauch
+  b.add(CYL10, RC.dark, 0, 1.3, 0.16, PI / 2, 0, 0, 0.6, 0.05, 0.56); // Hautfalten
+  b.add(CYL10, RC.dark, 0, 1.28, -0.56, PI / 2, 0, 0, 0.7, 0.05, 0.6);
+  b.add(SPH6, RC.skin, 0, 1.42, 0.24, 0, 0, 0, 0.44, 0.42, 0.26);    // Hals
+  b.stick(CYL5, RC.dark, 0, 1.42, -1.06, 0, 1.06, -1.16, 0.035);      // Schwanz
+  b.add(SPH6, '#3a3632', 0, 1.02, -1.17, 0, 0, 0, 0.06, 0.09, 0.06);
+  return b.build();
+}
+function rhinoHeadGeo() { // Ursprung = RHINO_NECK
+  const b = new GB(0.08);
+  b.add(TAPER6, RC.skin, 0, -0.13, 0.15, PI / 2 + 0.3, 0, 0, 0.27, 0.42, 0.26); // Kopf (vorn schmaler, gesenkt)
+  b.add(SPH6, RC.light, 0, -0.29, 0.3, 0, 0, 0, 0.15, 0.1, 0.1);               // Maul
+  for (const s of [-1, 1]) {
+    b.add(SPH6, '#2a2622', s * 0.06, -0.23, 0.37, 0, 0, 0, 0.024);               // Nasenloecher
+    b.add(SPH6, '#1a1612', s * 0.19, -0.03, 0.11, 0, 0, 0, 0.038);               // Augen
+    b.add(BOX, RC.dark, s * 0.18, 0.025, 0.12, 0, 0, s * 0.5, 0.11, 0.028, 0.06); // boese Braue
+    b.add(CONE4, RC.skin, s * 0.17, 0.16, -0.06, 0, 0, -s * 0.4, 0.075, 0.22, 0.05); // Ohren
+    b.add(CONE4, RC.ear, s * 0.175, 0.16, -0.035, 0, 0, -s * 0.4, 0.045, 0.15, 0.02);
+  }
+  b.stick(CONE6, RC.horn, 0, -0.12, 0.28, RHINO_HORN[0], RHINO_HORN[1], RHINO_HORN[2], 0.12); // grosses Horn
+  b.stick(CONE6, RC.horn, 0, -0.04, 0.09, 0, 0.23, 0.03, 0.075);                             // kleines Horn
+  return b.build();
+}
+function rhinoBloodGeo() { // obere Hornhaelfte + Tropfen auf der Stirn
+  const b = new GB(0.12);
+  b.stick(CONE6, BLOOD_C, 0, 0.17, 0.25, RHINO_HORN[0], RHINO_HORN[1] + 0.006, RHINO_HORN[2], 0.07);
+  for (let i = 0; i < 5; i++) b.add(ICO, i % 2 ? BLOOD_C : BLOOD_D, (i - 2) * 0.05, 0.02 - i * 0.03, 0.3 + (i % 2) * 0.03, 0, i, 0, 0.035, 0.05, 0.02);
+  b.add(CONE4, BLOOD_D, 0.03, -0.1, 0.34, PI, 0, 0, 0.015, 0.1, 0.015);
+  return b.build();
+}
+// Totem als Akteur (Absturz): Unterteil + Oberteil (Gelenk hinten auf Maulhoehe) + Augen. Geschlossen wie
+// blockGeo; geoeffnet sieht man den Rachen mit Hauern. Blutspuren (Brutal) haengen am Akteur.
+const TOTEM_HINGE = [0, 1.2, -0.475];
+function totemLowerGeo() {
+  const b = new GB(0.08);
+  b.add(BOX, '#6f6a60', 0, 0.2, 0, 0, 0, 0, 1.7, 0.4, 1.1);
+  b.add(BOX, '#8e897d', 0, 0.8, 0, 0, 0, 0, 1.45, 0.8, 0.95);
+  for (const s of [-1, 1]) b.add(BOX, '#d8432f', s * 0.73, 0.85, 0, 0, 0, 0, 0.04, 0.7, 0.8);
+  b.add(BOX, '#2aa198', 0, 0.55, 0.49, 0, 0, 0, 1.3, 0.09, 0.03);
+  b.add(BOX, '#3a352f', 0, 1.12, 0.48, 0, 0, 0, 0.8, 0.16, 0.04);      // Unterlippe
+  b.add(BOX, '#5a1a16', 0, 1.205, 0.0, 0, 0, 0, 1.25, 0.02, 0.8);      // Rachenboden
+  b.add(BOX, '#1c0606', 0, 1.215, -0.14, 0, 0, 0, 0.7, 0.02, 0.38);    // Schlund
+  b.add(SPH6, '#b83a3a', 0, 1.22, 0.12, 0, 0, 0, 0.36, 0.045, 0.24);   // Zunge
+  for (let i = 0; i < 5; i++) b.add(CONE4, '#efe6d2', -0.4 + i * 0.2, 1.26, 0.4, 0, PI / 4, 0, 0.06, 0.13, 0.06);
+  b.ao = 0.3;
+  b.add(ICO, '#4caa34', -0.6, 0.45, 0.45, 0, 0, 0, 0.35, 0.2, 0.2);
+  return b.build();
+}
+function totemUpperGeo() { // Ursprung = TOTEM_HINGE
+  const b = new GB(0.08);
+  b.push(0, -TOTEM_HINGE[1], -TOTEM_HINGE[2]);
+  b.add(BOX, '#8e897d', 0, 1.4, 0, 0, 0, 0, 1.45, 0.4, 0.95);
+  b.add(BOX, '#9c968a', 0, 2.05, 0, 0, 0, 0, 1.52, 0.95, 1.0);
+  b.add(BOX, '#857f73', 0, 2.72, 0, 0, 0, 0, 1.12, 0.4, 0.8);
+  for (const s of [-1, 1]) {
+    b.add(BOX, '#857f73', s * 0.8, 2.15, 0, 0, 0, s * 0.3, 0.26, 0.5, 0.55);
+    b.add(BOX, '#d8432f', s * 0.73, 1.35, 0, 0, 0, 0, 0.04, 0.3, 0.8);
+    b.add(CONE4, '#efe6d2', s * 0.5, 1.1, 0.36, PI, PI / 4, 0, 0.075, 0.24, 0.075); // Hauer (geschlossen verborgen)
+  }
+  b.add(BOX, '#d8432f', 0, 1.55, 0.49, 0, 0, 0, 1.3, 0.09, 0.03);
+  b.add(BOX, '#6a645a', 0, 2.38, 0.52, 0, 0, 0, 1.3, 0.14, 0.12);
+  b.add(BOX, '#3a352f', 0, 1.24, 0.48, 0, 0, 0, 0.8, 0.08, 0.04);      // Oberlippe
+  for (let i = 0; i < 4; i++) b.add(BOX, '#efe6d2', -0.3 + i * 0.2, 1.2, 0.5, 0, 0, 0, 0.1, 0.1, 0.03);
+  b.add(BOX, '#5a1a16', 0, 1.195, 0.0, 0, 0, 0, 1.25, 0.02, 0.8);      // Gaumen
+  b.add(BOX, '#7a7468', 0, 1.75, 0.55, 0, 0, 0, 0.22, 0.4, 0.15);
+  b.ao = 0.3;
+  b.add(ICO, '#5cbf3a', 0.1, 2.97, 0, 0, 0, 0, 0.6, 0.2, 0.45);
+  b.pop();
+  return b.build();
+}
+function totemEyeGeo() { // Leuchtaugen (eigenes Material: Farbe blinkt)
+  const b = new GB(0);
+  b.push(0, -TOTEM_HINGE[1], -TOTEM_HINGE[2]);
+  for (const s of [-1, 1]) b.add(BOX, '#ffffff', s * 0.36, 2.05, 0.515, 0, 0, 0, 0.32, 0.2, 0.05);
+  b.pop();
+  return b.build();
+}
+function totemBloodGeo(upper) { // Brutal: Blut an Zaehnen/Lippen (upper) bzw. Rinnsale von der Lippe abwaerts (y 0 = Lippe)
+  const b = new GB(0.1);
+  if (upper) {
+    b.push(0, -TOTEM_HINGE[1], -TOTEM_HINGE[2]);
+    for (let i = 0; i < 4; i++) b.add(BOX, i % 2 ? BLOOD_C : BLOOD_D, -0.3 + i * 0.2, 1.16, 0.505, 0, 0, 0, 0.11, 0.05, 0.03);
+    for (const s of [-1, 1]) b.add(ICO, BLOOD_C, s * 0.5, 0.98, 0.36, 0, 0, 0, 0.05, 0.06, 0.05);
+    b.add(BOX, BLOOD_C, 0, 1.24, 0.505, 0, 0, 0, 0.8, 0.05, 0.03);
+    b.pop();
+  } else {
+    const rills = [[-0.34, 0.6, 0.045], [-0.15, 0.86, 0.06], [0.08, 0.46, 0.04], [0.28, 0.72, 0.055], [0.0, 0.22, 0.12], [-0.42, 0.3, 0.035], [0.4, 0.4, 0.04]];
+    for (const r of rills) { b.add(BOX, BLOOD_C, r[0], -r[1] / 2, 0, 0, 0, 0, r[2], r[1], 0.02); b.add(ICO, BLOOD_D, r[0], -r[1], 0.005, 0, 0, 0, r[2] * 0.7, 0.05, 0.02); }
+  }
+  return b.build();
+}
+// Blutlache (Boden-Decal, Einheitsradius, Normale +y) mit ein paar Spritzern drumherum
+function blobGeo() {
+  sseed(31337);
+  const P = [];
+  const disc = (cx, cz, r, n, jit) => {
+    const rs = [];
+    for (let i = 0; i < n; i++) rs.push(r * (1 - jit + sr() * jit * 2));
+    for (let i = 0; i < n; i++) {
+      const a0 = i / n * TAU, a1 = (i + 1) / n * TAU, r0 = rs[i], r1 = rs[(i + 1) % n];
+      P.push(cx, 0, cz, cx + Math.cos(a1) * r1, 0, cz + Math.sin(a1) * r1, cx + Math.cos(a0) * r0, 0, cz + Math.sin(a0) * r0);
+    }
+  };
+  disc(0, 0, 0.82, 14, 0.22);
+  for (let i = 0; i < 7; i++) { const a = sr() * TAU, d = 0.85 + sr() * 0.35; disc(Math.cos(a) * d, Math.sin(a) * d, 0.07 + sr() * 0.1, 6, 0.2); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
+  const nor = new Float32Array(P.length);
+  for (let i = 1; i < nor.length; i += 3) nor[i] = 1;
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.computeBoundingSphere();
+  return g;
+}
+// Sternchen (Normal-Modus: kreisen ueber dem Kopf der umgehauenen Figur)
+function starGeo() {
+  const s = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * TAU + PI / 2, r = i % 2 ? 0.45 : 1;
+    if (i) s.lineTo(Math.cos(a) * r, Math.sin(a) * r); else s.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  const g = new THREE.ExtrudeGeometry(s, { depth: 0.35, bevelEnabled: false });
+  g.translate(0, 0, -0.175);
+  return g;
+}
+const cl01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
+const sstep = (a, b, t) => { const k = cl01((t - a) / (b - a)); return k * k * (3 - 2 * k); };
+const lerp = (a, b, k) => a + (b - a) * k;
+
 // ---------- Muenzen & Power-ups ----------
 function coinGeo() {
   const b = new GB(0);
@@ -1060,6 +1377,12 @@ export function createWorld(canvas) {
   const SCENE = QS.get('wscene'); // Testmodus: feste Szene, Lauf eingefroren (high|pass|shield), s. testScene
   const CAMT = QS.get('wcam');    // Testmodus: 'side' = Seitenansicht auf die Figur
   const WT = parseFloat(QS.get('wt')) || 0.24; // Testmodus: Effekt-Alter beim Einfrieren (wscene=shield)
+  const ZOO = QS.has('wzoo');            // Testmodus: alle 7 Hindernis-Varianten direkt voraus
+  const ATTACK = ['log', 'croc', 'gate', 'plane', 'eagle', 'totem', 'rhino'].includes(QS.get('wattack')) ? QS.get('wattack') : null; // Testmodus: Absturz in diese Variante
+  const CAMP = (QS.get('wcamp') || '').split(',').map(Number); // Testmodus: freie Kamera x,y,dz,tx,ty,dtz[,fov] (dz relativ zur Figur)
+  const FREECAM = CAMP.length >= 6 && CAMP.every(Number.isFinite);
+  const FREEZE = parseFloat(QS.get('wfreeze')); // Testmodus (mit wzoo): Figur fest bei Zoo-Start + <m>, Tiere bewegen sich weiter
+  const DEP_HOLD = parseFloat(QS.get('wdep')); // Testmodus: abfliegende Adler/Flugzeuge bei diesem Alter (s) anhalten
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !LQ, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, LQ ? 0.5 : MAX_DPR));
   renderer.shadowMap.enabled = !LQ;
@@ -1243,6 +1566,41 @@ export function createWorld(canvas) {
     block: instanced(blockGeo(), OBS_CAP, matFlat, true)
   };
   const obsGlow = instanced(blockGlowGeo(), OBS_CAP, matGlow, false);
+  // Tier-Varianten: je Tier ein Rumpf-Mesh + bewegliches Teil (nur Draw-Calls, wenn das Tier sichtbar ist)
+  const CLASSIC = { low: 'log', high: 'gate', block: 'totem' };
+  const VTYPE = { log: 'low', croc: 'low', gate: 'high', plane: 'high', eagle: 'high', totem: 'block', rhino: 'block' };
+  const VLIST = ['log', 'gate', 'totem', 'croc', 'eagle', 'plane', 'rhino'];
+  const VIDX = { log: 0, gate: 1, totem: 2, croc: 3, eagle: 4, plane: 5, rhino: 6 };
+  const ANIMAL = { croc: 1, eagle: 1, plane: 1, rhino: 1 };
+  const ANI_CAP = 24;
+  const GEO = {
+    crocBody: crocBodyGeo(), crocJaw: crocJawGeo(), crocBloodUp: crocBloodGeo(true), crocBloodLow: crocBloodGeo(false),
+    eagleBody: eagleBodyGeo(), eagleWing: eagleWingGeo(), eagleBlood: eagleBloodGeo(),
+    planeBody: planeBodyGeo(), planeProp: planePropGeo(), planeBlood: planeBloodGeo(),
+    rhinoBody: rhinoBodyGeo(), rhinoHead: rhinoHeadGeo(), rhinoBlood: rhinoBloodGeo(),
+    totemLower: totemLowerGeo(), totemUpper: totemUpperGeo(), totemEye: totemEyeGeo(), totemBloodUp: totemBloodGeo(true), totemRills: totemBloodGeo(false)
+  };
+  const ani = {
+    crocBody: instanced(GEO.crocBody, ANI_CAP, matFlat, true), crocJaw: instanced(GEO.crocJaw, ANI_CAP, matFlat, false),
+    eagleBody: instanced(GEO.eagleBody, ANI_CAP, matFlat, true), eagleWing: instanced(GEO.eagleWing, ANI_CAP * 2, matLeaf, true),
+    planeBody: instanced(GEO.planeBody, ANI_CAP, matFlat, true), planeProp: instanced(GEO.planeProp, ANI_CAP, matFlat, false),
+    rhinoBody: instanced(GEO.rhinoBody, ANI_CAP, matFlat, true), rhinoHead: instanced(GEO.rhinoHead, ANI_CAP, matFlat, true)
+  };
+  // Variante eines Hindernisses (logic.js obstacleVariant, sonst klassisch nach Typ); einmal je Hindernis in o._wv
+  function variantOf(run, o) {
+    let v = o._wv;
+    if (v) return v;
+    v = o.variant;
+    if (VTYPE[v] !== o.type && L.obstacleVariant) { try { v = L.obstacleVariant(run, o); } catch (e) { v = null; } }
+    if (VTYPE[v] !== o.type) v = CLASSIC[o.type] || 'totem';
+    o._wv = v;
+    return v;
+  }
+  // Streuung je Hindernis (deterministisch aus z/Spur) -> Instanz, Akteur und Taumel-Kopie stimmen ueberein
+  const obsJ = (lane, z) => ((z * 7.31 + lane * 1.7) % 1 + 1) % 1;
+  const RY_J = { log: 0.16, gate: 0.08, totem: 0.2, croc: 0.12, eagle: 0.1, plane: 0.06, rhino: 0.14 };
+  const obsRy = (v, j) => PI + (j - 0.5) * (RY_J[v] || 0.1) + (v === 'croc' && (j * 977) % 1 > 0.5 ? PI : 0);
+  const obsSc = (v, j) => (v === 'totem' ? 0.97 + j * 0.06 : v === 'rhino' ? 1.08 + j * 0.05 : 1);
 
   // ---------- Muenzen & Power-ups ----------
   const coinMesh = instanced(coinGeo(), COIN_CAP, matCoin, false);
@@ -1262,12 +1620,15 @@ export function createWorld(canvas) {
   const pVX = new Float32Array(PART_CAP), pVY = new Float32Array(PART_CAP), pVZ = new Float32Array(PART_CAP);
   const pLife = new Float32Array(PART_CAP), pMax = new Float32Array(PART_CAP), pSize = new Float32Array(PART_CAP), pGrav = new Float32Array(PART_CAP);
   const pR = new Float32Array(PART_CAP), pG = new Float32Array(PART_CAP), pB = new Float32Array(PART_CAP);
+  const pFl = new Uint8Array(PART_CAP); // 1 = Tropfen (bleibt am Boden liegen), 2 = gelandet
   let nPart = 0;
   const FX_COLS = {
     coin: [0xffe14a, 0xffc72a, 0xfff6c0, 0xffffff],
     crash: [0x8a5a30, 0x6b4426, 0x4caa34, 0x7a4f2c, 0xb0a490],
     shield: [0x6fa8ff, 0x3d7be0, 0xbcd6ff, 0xffffff],
-    power: [0xff9f1c, 0xffd95e, 0xffffff, 0xff5ab8]
+    power: [0xff9f1c, 0xffd95e, 0xffffff, 0xff5ab8],
+    blood: [0xb3100f, 0x8a0909, 0xd81c1c, 0x6a0505, 0xc01010],
+    dust: [0xb8a888, 0xd6cbb0, 0x9a8a6a, 0xe8e0cc]
   };
   function burst(x, y, z, cols, n, speed, grav, size, life) {
     for (let i = 0; i < n && nPart < PART_CAP; i++) {
@@ -1278,7 +1639,22 @@ export function createWorld(canvas) {
       pVY[k] = up * speed * 0.8;
       pVZ[k] = Math.sin(a) * speed * (0.4 + Math.random() * 0.6);
       pLife[k] = 0; pMax[k] = life * (0.7 + Math.random() * 0.6);
-      pSize[k] = size * (0.6 + Math.random() * 0.8); pGrav[k] = grav;
+      pSize[k] = size * (0.6 + Math.random() * 0.8); pGrav[k] = grav; pFl[k] = 0;
+      tmpC.setHex(cols[i % cols.length]);
+      pR[k] = tmpC.r; pG[k] = tmpC.g; pB[k] = tmpC.b;
+    }
+  }
+  // gerichteter Strahl (Blut, Rauch): Richtung (dx,dy,dz) + Streuung; floor = Tropfen bleiben am Boden liegen
+  function spray(x, y, z, dx, dy, dz, spread, cols, n, speed, grav, size, life, floor) {
+    for (let i = 0; i < n && nPart < PART_CAP; i++) {
+      const k = nPart++;
+      const sp = speed * (0.5 + Math.random() * 0.7);
+      pX[k] = x + (Math.random() - 0.5) * 0.12; pY[k] = y + (Math.random() - 0.5) * 0.12; pZ[k] = z + (Math.random() - 0.5) * 0.12;
+      pVX[k] = (dx + (Math.random() * 2 - 1) * spread) * sp;
+      pVY[k] = (dy + (Math.random() * 2 - 1) * spread) * sp;
+      pVZ[k] = (dz + (Math.random() * 2 - 1) * spread) * sp;
+      pLife[k] = 0; pMax[k] = life * (0.7 + Math.random() * 0.6);
+      pSize[k] = size * (0.6 + Math.random() * 0.8); pGrav[k] = grav; pFl[k] = floor ? 1 : 0;
       tmpC.setHex(cols[i % cols.length]);
       pR[k] = tmpC.r; pG[k] = tmpC.g; pB[k] = tmpC.b;
     }
@@ -1290,14 +1666,20 @@ export function createWorld(canvas) {
       if (pLife[i] >= pMax[i]) {
         const j = --nPart; // swap-remove
         pX[i] = pX[j]; pY[i] = pY[j]; pZ[i] = pZ[j]; pVX[i] = pVX[j]; pVY[i] = pVY[j]; pVZ[i] = pVZ[j];
-        pLife[i] = pLife[j]; pMax[i] = pMax[j]; pSize[i] = pSize[j]; pGrav[i] = pGrav[j]; pR[i] = pR[j]; pG[i] = pG[j]; pB[i] = pB[j];
+        pLife[i] = pLife[j]; pMax[i] = pMax[j]; pSize[i] = pSize[j]; pGrav[i] = pGrav[j]; pR[i] = pR[j]; pG[i] = pG[j]; pB[i] = pB[j]; pFl[i] = pFl[j];
         continue;
       }
-      pVY[i] -= pGrav[i] * dt;
-      pX[i] += pVX[i] * dt; pY[i] += pVY[i] * dt; pZ[i] += pVZ[i] * dt;
       const t = pLife[i] / pMax[i];
-      const s = pSize[i] * (t < 0.2 ? 0.6 + t * 2 : 1 - (t - 0.2) / 0.8);
-      setInst(partMesh, i, pX[i], pY[i], pZ[i], pLife[i] * 7, pLife[i] * 5, 0, s, s, s);
+      if (pFl[i] === 2) { // gelandeter Tropfen: flacher Fleck, verblasst spaet
+        const s = pSize[i] * (t > 0.75 ? (1 - t) / 0.25 : 1) * 1.3;
+        setInst(partMesh, i, pX[i], pY[i], pZ[i], 0, pVX[i], 0, s, s * 0.18, s);
+      } else {
+        pVY[i] -= pGrav[i] * dt;
+        pX[i] += pVX[i] * dt; pY[i] += pVY[i] * dt; pZ[i] += pVZ[i] * dt;
+        if (pFl[i] === 1 && pY[i] < 0.08 && pVY[i] < 0) { pY[i] = 0.08; pVX[i] = Math.random() * TAU; pFl[i] = 2; pLife[i] = Math.max(pLife[i], pMax[i] * 0.2); }
+        const s = pSize[i] * (t < 0.2 ? 0.6 + t * 2 : 1 - (t - 0.2) / 0.8 * (pFl[i] ? 0.4 : 1));
+        setInst(partMesh, i, pX[i], pY[i], pZ[i], pLife[i] * 7, pLife[i] * 5, 0, s, s, s);
+      }
       tmpC.setRGB(pR[i], pG[i], pB[i]);
       partMesh.setColorAt(i, tmpC);
       i++;
@@ -1538,9 +1920,13 @@ export function createWorld(canvas) {
       if (view.mode === 'preview' && Math.sin(t * 0.9) > 0.55) { want.ar = -2.6 + Math.sin(t * 9) * 0.3; want.arz = 0.5; } // winken
       sharp = 8;
     } else if (run.dead) {
-      const ct = Math.min(1, (view.deadT || 0) * 2.4);
-      setWant(-0.5, 0.35, -2.2, -2.5, -0.5, 0.5, -0.2, -0.3, 0, 0, -1.45 * ct, Math.sin(Math.min(1, ct) * PI) * 0.45);
-      sharp = 18;
+      const sp = atk.on ? attackPose() : 0; // Brutal-Angriffe: eigene Glieder-Pose
+      if (sp) sharp = sp;
+      else {
+        const ct = Math.min(1, (atk.on ? atk.T : view.deadT || 0) * 2.4);
+        setWant(-0.5, 0.35, -2.2, -2.5, -0.5, 0.5, -0.2, -0.3, 0, 0, -1.45 * ct, Math.sin(Math.min(1, ct) * PI) * 0.45);
+        sharp = 18;
+      }
     } else if (run.jumping && run.fastFall) {
       slidePose();
       sharp = 24;
@@ -1640,11 +2026,12 @@ export function createWorld(canvas) {
       tx = lx; ty = S.ty; tz = px;
       fov = S.fov;
     } else {
-      cx = camState.lx; cy = camState.h + (run.jumpY || 0) * 0.25; cz = px - camState.dist;
-      tx = camState.lx * 0.8; ty = 1.3; tz = px + camState.look;
+      // camAtk: Absturz-Ablauf schiebt die Kamera heran / hebt den Blick (0 im Lauf)
+      cx = camState.lx; cy = camState.h + (run.jumpY || 0) * 0.25 + camAtk.dy; cz = px - camState.dist + camAtk.dz;
+      tx = camState.lx * 0.8; ty = 1.3 + camAtk.ty; tz = px + camState.look + camAtk.tz;
     }
     if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
-    const sh = run && !showcase ? run.shake : 0;
+    const sh = run && !showcase ? Math.max(run.shake, camAtk.sh) : 0;
     if (sh > 0.001) { const a = sh * 0.35; cx += (Math.random() - 0.5) * a; cy += (Math.random() - 0.5) * a * 0.6; }
     camera.position.set(cx, cy, cz);
     camera.lookAt(tx, ty, tz);
@@ -1652,6 +2039,12 @@ export function createWorld(canvas) {
       camera.position.set(lx + 3.2, 0.85, px + 1.7);
       if (Math.abs(camera.fov - 40) > 0.01) { camera.fov = 40; camera.updateProjectionMatrix(); }
       camera.lookAt(lx, 0.8, px);
+    }
+    if (FREECAM && run) { // Test-Hilfe: freie Kamera (?wcamp=x,y,dz,tx,ty,dtz[,fov])
+      camera.position.set(CAMP[0], CAMP[1], px + CAMP[2]);
+      const f = CAMP[6] > 5 ? CAMP[6] : camera.fov;
+      if (Math.abs(camera.fov - f) > 0.01) { camera.fov = f; camera.updateProjectionMatrix(); }
+      camera.lookAt(CAMP[3], CAMP[4], px + CAMP[5]);
     }
     // Himmel, Wolken, Sonne folgen der Kamera
     sky.position.set(cx, 0, cz);
@@ -1667,6 +2060,519 @@ export function createWorld(canvas) {
     sun.position.set(sunDir.x * 40, sunDir.y * 40, fz + sunDir.z * 40);
   }
 
+  // ---------- Blut-Decals (Lachen am Boden, Spritzer an Hindernissen; nur Brutal) ----------
+  const DEC_CAP = 24;
+  const matDecal = new THREE.MeshLambertMaterial({ color: 0x700909, emissive: 0x1c0000, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  const decMesh = instanced(blobGeo(), DEC_CAP, matDecal, false, false);
+  decMesh.renderOrder = 1;
+  const dcX = new Float32Array(DEC_CAP), dcY = new Float32Array(DEC_CAP), dcZ = new Float32Array(DEC_CAP), dcRX = new Float32Array(DEC_CAP), dcRY = new Float32Array(DEC_CAP);
+  const dcW = new Float32Array(DEC_CAP), dcL = new Float32Array(DEC_CAP), dcT = new Float32Array(DEC_CAP), dcD = new Float32Array(DEC_CAP);
+  let decN = 0;
+  // w/l = Zielradien, dur = Wachsdauer (s), delay; rx = -PI/2 -> senkrecht, Richtung Kamera (Spritzer am Hindernis)
+  function decal(x, y, z, rx, ry, w, l, dur, delay) {
+    if (decN >= DEC_CAP) return;
+    const k = decN++;
+    dcX[k] = x; dcY[k] = y; dcZ[k] = z; dcRX[k] = rx; dcRY[k] = ry; dcW[k] = w; dcL[k] = l; dcT[k] = -(delay || 0); dcD[k] = dur;
+  }
+  function pool(x, z, r, dur, delay) { decal(x, 0.075 + decN * 0.002, z, 0, Math.random() * TAU, r * (0.9 + Math.random() * 0.2), r * (0.75 + Math.random() * 0.25), dur, delay); }
+  function updateDecals(dt) {
+    for (let i = 0; i < decN; i++) {
+      dcT[i] += dt;
+      const k = cl01(dcT[i] / dcD[i]), e = Math.max(1e-3, 1 - (1 - k) * (1 - k) * (1 - k));
+      setInst(decMesh, i, dcX[i], dcY[i], dcZ[i], dcRX[i], dcRY[i], 0, dcW[i] * e, 1, dcL[i] * e);
+    }
+    decMesh.count = decN;
+    decMesh.visible = decN > 0;
+    if (decN) decMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---------- Sternchen (Normal: kreisen ueber dem Kopf der umgehauenen Figur) ----------
+  const starMesh = instanced(starGeo(), 4, new THREE.MeshBasicMaterial({ color: 0xffe14a }), false);
+  const _hv = new THREE.Vector3();
+  function updateStars(on, t) {
+    starMesh.visible = on && !!charParts;
+    if (!starMesh.visible) { starMesh.count = 0; return; }
+    charRoot.updateMatrixWorld(true);
+    charParts.parts.head.localToWorld(_hv.set(0, 0.3, 0));
+    for (let i = 0; i < 4; i++) {
+      const a = t * 3.6 + i * TAU / 4;
+      setInst(starMesh, i, _hv.x + Math.cos(a) * 0.36, _hv.y + 0.36 + Math.sin(a * 2 + i) * 0.04, _hv.z + Math.sin(a) * 0.36, 0, t * 2 - a, 0, 0.1);
+    }
+    starMesh.count = 4;
+    starMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---------- Absturz: Akteure + Ablauf ----------
+  // Beim Absturz ersetzt ein gelenkiges Modell (Akteur) das getroffene Hindernis; Akteur und Figur werden zusammen
+  // animiert (Zeit T = view.deadT, s. attackClock; Ende 0.85 s Normal / 1.9 s Brutal = Hintergrund des Game Over).
+  // Normal: umgehauen + Sternchen + kurze Tier-Reaktion, kein Blut. Brutal: Angriff mit Blut (Partikel + Decals).
+  // Revive / neuer Lauf / Menue setzt alles zurueck (attackStop). Schild-Treffer auf ein Tier: Taumel-Kopie (tum).
+  const matBloodS = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0x220000 });
+  const matTotemEye = new THREE.MeshBasicMaterial({ color: 0xffd23a });
+  const EYE_Y = new THREE.Color(0xffd23a), EYE_R = new THREE.Color(0xff2414), EYE_W = new THREE.Color(0xffffff);
+  function mkMesh(geo, mat, parent, cast) { const m = new THREE.Mesh(geo, mat); m.castShadow = !!cast && !LQ; parent.add(m); return m; }
+  function grp(parent, x, y, z) { const g = new THREE.Group(); g.position.set(x || 0, y || 0, z || 0); parent.add(g); return g; }
+  function makeActor(v) {
+    const root = new THREE.Group();
+    root.rotation.order = 'ZYX'; // wie setInst: Nicken (x) zuerst, dann Gieren, Rollen zuletzt
+    root.visible = false;
+    scene.add(root);
+    const A = { v, root, blood: [] };
+    if (v === 'croc') {
+      A.turn = grp(root); A.roll = grp(A.turn, 0, 0.34, 0); A.body = grp(A.roll, 0, -0.34, 0);
+      mkMesh(GEO.crocBody, matFlat, A.body, true);
+      A.jaw = grp(A.body, CROC_HINGE[0], CROC_HINGE[1], CROC_HINGE[2]);
+      mkMesh(GEO.crocJaw, matFlat, A.jaw, true);
+      A.blood.push(mkMesh(GEO.crocBloodUp, matBloodS, A.jaw), mkMesh(GEO.crocBloodLow, matBloodS, A.body));
+      A.mouth = grp(A.body, 0.8, 0.27, 0); // Maulmitte (Anker fuer die Figur)
+    } else if (v === 'eagle') {
+      A.body = grp(root);
+      mkMesh(GEO.eagleBody, matFlat, A.body, true);
+      A.wingR = grp(A.body, EAGLE_SH[0], EAGLE_SH[1], EAGLE_SH[2]);
+      A.wingL = grp(A.body, -EAGLE_SH[0], EAGLE_SH[1], EAGLE_SH[2]);
+      A.wingL.scale.x = -1;
+      A.wingR.rotation.order = A.wingL.rotation.order = 'ZYX'; // wie die Instanzen: erst Fluegel kippen, dann schlagen
+      mkMesh(GEO.eagleWing, matLeaf, A.wingR, true); mkMesh(GEO.eagleWing, matLeaf, A.wingL, true);
+      A.blood.push(mkMesh(GEO.eagleBlood, matBloodS, A.body));
+      A.talon = grp(A.body, 0, -0.36 * EAGLE_S, 0.2 * EAGLE_S);
+    } else if (v === 'plane') {
+      A.body = grp(root);
+      mkMesh(GEO.planeBody, matFlat, A.body, true);
+      A.prop = grp(A.body, PLANE_PROP[0], PLANE_PROP[1], PLANE_PROP[2]);
+      mkMesh(GEO.planeProp, matFlat, A.prop);
+      A.blood.push(mkMesh(GEO.planeBlood, matBloodS, A.body));
+    } else if (v === 'rhino') {
+      A.body = grp(root);
+      mkMesh(GEO.rhinoBody, matFlat, A.body, true);
+      A.head = grp(A.body, RHINO_NECK[0], RHINO_NECK[1], RHINO_NECK[2]);
+      mkMesh(GEO.rhinoHead, matFlat, A.head, true);
+      A.blood.push(mkMesh(GEO.rhinoBlood, matBloodS, A.head));
+      A.horn = grp(A.head, RHINO_HORN[0], RHINO_HORN[1] - 0.1, RHINO_HORN[2] + 0.02);
+    } else { // Totem
+      A.body = grp(root);
+      mkMesh(GEO.totemLower, matFlat, A.body, true);
+      A.top = grp(A.body, TOTEM_HINGE[0], TOTEM_HINGE[1], TOTEM_HINGE[2]);
+      mkMesh(GEO.totemUpper, matFlat, A.top, true);
+      mkMesh(GEO.totemEye, matTotemEye, A.top);
+      A.rills = grp(A.body, 0, 1.05, 0.49);
+      A.blood.push(mkMesh(GEO.totemBloodUp, matBloodS, A.top), mkMesh(GEO.totemRills, matBloodS, A.rills));
+      A.mouth = grp(A.body, 0, 1.42, 0.05);
+    }
+    return A;
+  }
+  function resetActor(A) {
+    A.root.position.set(0, 0, 0); A.root.rotation.set(0, 0, 0); A.root.scale.set(1, 1, 1);
+    const gs = [A.turn, A.roll, A.jaw, A.head, A.top, A.prop, A.wingR, A.wingL, A.body];
+    for (let i = 0; i < gs.length; i++) if (gs[i]) gs[i].rotation.set(0, 0, 0);
+    if (A.turn) A.turn.position.set(0, 0, 0);
+    if (A.body) A.body.position.set(0, A.v === 'croc' ? -0.34 : 0, 0);
+    if (A.rills) A.rills.scale.set(1, 1e-3, 1);
+    if (A.wingR) { A.wingR.rotation.x = EAGLE_WP; A.wingL.rotation.x = EAGLE_WP; }
+    for (let i = 0; i < A.blood.length; i++) A.blood[i].visible = false;
+  }
+  function showBlood(A, on) { for (let i = 0; i < A.blood.length; i++) A.blood[i].visible = on; }
+  const actors = {}, tumblers = {};
+  for (const v of ['croc', 'eagle', 'plane', 'rhino', 'totem']) actors[v] = makeActor(v);
+  for (const v of ['croc', 'eagle', 'plane', 'rhino']) tumblers[v] = makeActor(v);
+  const FX_CRASH = {
+    croc: [0x4f7d2b, 0x36561f, 0xd2c98a, 0x8a5a30, 0x68983a],
+    eagle: [0x5b3a21, 0xf3efe4, 0x7d5733, 0xe6dfcf, 0x2b1c11],
+    plane: [0xd93a2b, 0xffc93a, 0x3a3b42, 0xf4efe2, 0x8a8a90],
+    rhino: [0x8f8b84, 0x6f6b65, 0xb0a490, 0x8a5a30, 0xa8a49c]
+  };
+  const BL = FX_COLS.blood;
+  function bleed(x, y, z, dx, dy, dz, spread, n, speed, size) { spray(x, y, z, dx, dy, dz, spread, BL, LQ ? Math.ceil(n * 0.6) : n, speed, 14, size || 0.62, 1.2, true); }
+  const atk = { on: false, run: null, v: '', A: null, hide: false, brutal: false, lane: 1, x: 0, z: 0, ry: PI, sc: 1, j: 0, side: 1, cx: 0, cz: 0, jaw0: 0.2, ev: 0, own: 0, T: 0, tick: -1, moved: false };
+  const camAtk = { dz: 0, dy: 0, ty: 0, tz: 0, sh: 0 };
+  let lastCrashLX = NaN, lastCrashZ = NaN, brutalNow = false, idleTime = 0;
+  const _av = new THREE.Vector3(), _v1 = new THREE.Vector3(), _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q1 = new THREE.Quaternion(), _e1 = new THREE.Euler();
+  const _p0 = new THREE.Vector3(), _q0 = new THREE.Quaternion(), _s0 = new THREE.Vector3();
+  const isBrutal = view => view.brutal ?? !!view.profile?.brutal;
+  const imp = (T, t0, a) => { const d = T - t0; return d >= 0 && d < 0.3 ? a * (1 - d / 0.3) : 0; }; // Kamera-Stoss
+  function evt(bit, time) { if (atk.T >= time && !(atk.ev & bit)) { atk.ev |= bit; return true; } return false; }
+  // Figur an ein Gelenk haengen: Welt = obj.matrixWorld * lokal; blend < 1 mischt weich vom aktuellen Stand her
+  function charAttach(obj, x, y, z, rx, ry, rz, s, blend) {
+    obj.updateWorldMatrix(true, false);
+    _e1.set(rx, ry, rz); _q1.setFromEuler(_e1); _v1.set(x, y, z); tmpS.set(s, s, s);
+    _m1.compose(_v1, _q1, tmpS);
+    _m2.multiplyMatrices(obj.matrixWorld, _m1);
+    if (!(blend < 1)) { _m2.decompose(charRoot.position, charRoot.quaternion, charRoot.scale); return; }
+    _p0.copy(charRoot.position); _q0.copy(charRoot.quaternion); _s0.copy(charRoot.scale);
+    _m2.decompose(charRoot.position, _q1, charRoot.scale);
+    charRoot.position.sub(_p0).multiplyScalar(blend).add(_p0);
+    charRoot.scale.sub(_s0).multiplyScalar(blend).add(_s0);
+    charRoot.quaternion.copy(_q0).slerp(_q1, blend);
+  }
+  // Figur frei platzieren: Koerpermitte (0.9 m ueber den Fuessen) bei (cx,cy,cz), Drehung um die Mitte
+  function charCenter(cx, cy, cz, rx, ry, rz, s) {
+    _e1.set(rx, ry, rz); charRoot.quaternion.setFromEuler(_e1);
+    _v1.set(0, -0.9 * s, 0).applyQuaternion(charRoot.quaternion);
+    charRoot.position.set(cx + _v1.x, cy + _v1.y, cz + _v1.z);
+    charRoot.scale.setScalar(s);
+  }
+  function actorBase(A) {
+    A.root.position.set(atk.x, atk.v === 'eagle' ? EAGLE_Y : atk.v === 'plane' ? PLANE_Y : 0, atk.z);
+    A.root.rotation.set(0, atk.ry, 0);
+    A.root.scale.setScalar(atk.sc);
+  }
+  function attackStart(run, view) {
+    atk.on = true; atk.run = run; atk.ev = 0; atk.own = 0; atk.T = 0; atk.tick = -1;
+    atk.brutal = isBrutal(view);
+    // getroffenes Hindernis: run.crashLane/crashZ (logic.js), sonst Lage aus fx('crash'), sonst Suche
+    let lane = Number.isFinite(run.crashLane) ? run.crashLane : NaN, z = Number.isFinite(run.crashZ) ? run.crashZ : NaN;
+    if (!(lane >= 0) && Number.isFinite(lastCrashLX)) { lane = Math.round(lastCrashLX / L.LANE_WIDTH + 1); z = lastCrashZ; }
+    let o = null, bd = 1e9;
+    const obs = run.obstacles || [];
+    for (let i = 0; i < obs.length; i++) {
+      const ob = obs[i];
+      if (ob.dead) continue;
+      let d;
+      if (lane >= 0 && Number.isFinite(z)) { if (ob.lane !== lane) continue; d = Math.abs(ob.z - z); if (d > 0.6) continue; }
+      else { if (!ob.hit || (run.crashKind && ob.type !== run.crashKind) || Math.abs(ob.lane - run.lane) > 0.6) continue; d = Math.abs(ob.z - run.distance); if (d > 3) continue; }
+      if (d < bd) { bd = d; o = ob; }
+    }
+    let v = o ? variantOf(run, o) : '';
+    if (!v && VTYPE[run.crashVariant]) v = run.crashVariant;
+    if (!v && run.crashKind) v = CLASSIC[run.crashKind] || '';
+    atk.v = v;
+    atk.lane = o ? o.lane : (lane >= 0 ? lane : L.laneIndex(run.lane));
+    atk.z = o ? o.z : (Number.isFinite(z) ? z : run.distance + 0.5);
+    atk.x = LX(atk.lane); atk.j = obsJ(atk.lane, atk.z);
+    atk.ry = obsRy(v || 'totem', atk.j); atk.sc = obsSc(v, atk.j);
+    atk.cx = LX(run.lane); atk.cz = run.distance;
+    atk.side = atk.cx > 0.5 ? -1 : atk.cx < -0.5 ? 1 : (atk.j > 0.5 ? 1 : -1); // zur Wegmitte hin (Welt-x)
+    const w = 0.5 + 0.5 * Math.sin(idleTime * 1.25 + atk.j * 17);
+    atk.jaw0 = 0.08 + 0.44 * w * w;
+    const A = actors[v] || null;
+    atk.A = A; atk.hide = !!A;
+    if (A) { resetActor(A); actorBase(A); A.root.visible = true; }
+    lastCrashLX = NaN;
+  }
+  function attackStop() {
+    atk.on = false; atk.run = null;
+    if (atk.A) atk.A.root.visible = false;
+    atk.A = null; atk.hide = false;
+    decN = 0; decMesh.count = 0; decMesh.visible = false; nPart = 0; partMesh.count = 0;
+    camAtk.dz = 0; camAtk.dy = 0; camAtk.ty = 0; camAtk.tz = 0; camAtk.sh = 0;
+    matTotemEye.color.copy(EYE_Y);
+  }
+  function attackClock(view, dt) { // folgt view.deadT, laeuft notfalls selbst weiter (endet sicher im Schlussbild)
+    const S = ATTACK ? atk.run._watk : null;
+    if (S && S.frozen) { atk.T = S.T || 0; return; } // Test (wattack): eingefroren
+    atk.own = Number.isFinite(view.deadT) ? view.deadT : atk.own + dt;
+    atk.T = Math.min(atk.brutal ? 1.9 : 0.85, atk.own);
+    if (S) S.T = atk.T;
+  }
+  // Glieder-Pose im Absturz (animateChar); 0 = heutiger Sturz nach hinten
+  const PLANE_LAND = 0.96, RHINO_LAND = 1.26;
+  function attackPose() {
+    const T = atk.T, v = atk.v;
+    if (!atk.brutal || !ANIMAL[v] && v !== 'totem') return 0;
+    if (v === 'croc' && T < 0.24) { const k = sstep(0, 0.22, T); setWant(-1.2 * k, 0.5 * k, -2.0, -2.2, -0.5, 0.5, 0.5 * k, -0.4, 0, 0, 1.0 * k, 0); return 18; }
+    if (v === 'eagle' && T < 0.15) { setWant(0.3, -0.2, -2.6, -2.6, -0.5, 0.5, -0.3, -0.5, 0, 0, 0, 0); return 22; }
+    if (v === 'totem' && T < 0.1) { setWant(0.2, -0.2, -2.4, -2.4, -0.6, 0.6, -0.3, -0.4, 0, 0, 0, 0); return 22; }
+    if ((v === 'plane' && T >= PLANE_LAND) || (v === 'rhino' && T >= RHINO_LAND)) { setWant(-0.25, 0.2, -0.2, 0.15, -1.3, 1.25, 0.05, -0.25, 0.45, 0, 0, 0); return 9; }
+    const f = T * (v === 'eagle' ? 11 : 13), sn = Math.sin(f);
+    if (v === 'eagle') setWant(0.75 * sn, -0.75 * sn, -2.95, -2.95, -0.22, 0.22, 0.1, 0.35, 0, 0, 0, 0);
+    else if (v === 'plane' || v === 'rhino') setWant(-1.0 + 0.4 * sn, 0.7, -2.7, -1.3 + 0.5 * sn, -1.1, 1.2, -0.3, 0.4, 0, 0, 0, 0);
+    else setWant(0.9 * sn, -0.9 * sn, -2.6 + 0.5 * Math.sin(f * 0.9), -2.6 - 0.5 * Math.sin(f * 0.8 + 1), -0.7, 0.7, 0.2, -0.5, 0, 0, 0, 0);
+    return 26;
+  }
+  function attackUpdate() {
+    const A = atk.A, T = atk.T, B = atk.brutal, v = atk.v;
+    camAtk.dz = 0; camAtk.dy = 0; camAtk.ty = 0; camAtk.tz = 0; camAtk.sh = 0;
+    const tk = Math.floor(T / 0.05), tick = tk !== atk.tick && T < (B ? 1.9 : 0.85);
+    atk.tick = tk;
+    atk.moved = false; // true = Ablauf bewegt die Figur selbst (Schatten folgt)
+    if (A) actorBase(A);
+    if (v === 'croc') seqCroc(A, T, B);
+    else if (v === 'eagle') seqEagle(A, T, B, tick);
+    else if (v === 'plane') seqPlane(A, T, B, tick);
+    else if (v === 'rhino') seqRhino(A, T, B, tick);
+    else if (v === 'totem') seqTotem(A, T, B);
+    else if (B && (v === 'log' || v === 'gate')) seqClassic(T, v === 'gate');
+    if (atk.moved) { // Blob-Schatten unter der Figur, verblasst mit der Hoehe
+      const h = Math.max(0, charRoot.position.y);
+      blob.position.set(charRoot.position.x, 0.085, charRoot.position.z);
+      blob.scale.setScalar(Math.max(0.4, 1 - h * 0.2));
+      blobMat.opacity = charRoot.visible ? Math.max(0, 0.3 - h * 0.09) : 0;
+    }
+  }
+  // Krokodil: Normal schnappt es zweimal; Brutal dreht es den Kopf zur Figur, packt zu, zerrt sie ins Maul
+  // (Teile im Krokodil verdeckt), Todesrolle, letzter Happen, Blutlache.
+  function seqCroc(A, T, B) {
+    const dir = Math.cos(atk.ry - PI) > 0 ? 1 : -1; // Figur liegt lokal bei +z (ry ~ PI) bzw. -z
+    if (!B) {
+      A.turn.rotation.y = -dir * 0.32 * sstep(0, 0.14, T) * (1 - 0.5 * sstep(0.5, 0.85, T));
+      A.jaw.rotation.z = T < 0.1 ? lerp(atk.jaw0, 0.95, sstep(0, 0.1, T)) : T < 0.17 ? 0.95 * (1 - sstep(0.1, 0.17, T)) : T < 0.36 ? 0.55 * sstep(0.17, 0.36, T) : 0.55 * (1 - sstep(0.36, 0.43, T));
+      return;
+    }
+    const es = atk.sc * (1 + 0.4 * sstep(0, 0.25, T));
+    A.root.scale.setScalar(es);
+    A.turn.rotation.y = -dir * PI / 2 * (T < 0.22 ? 0.6 * sstep(0, 0.22, T) : 0.6 - 0.08 * sstep(1.6, 1.9, T));
+    A.root.position.z -= 0.3 * sstep(0.04, 0.2, T) - 1.1 * sstep(0.3, 0.85, T); // Satz nach vorn, dann wegzerren
+    let jaw;
+    if (T < 0.12) jaw = lerp(atk.jaw0, 1.1, sstep(0, 0.12, T));
+    else if (T < 0.22) jaw = 1.1 + 0.12 * sstep(0.12, 0.22, T);
+    else if (T < 0.29) jaw = lerp(1.22, 0.14, sstep(0.22, 0.29, T));
+    else if (T < 0.8) jaw = 0.14 + 0.22 * Math.max(0, Math.sin((T - 0.3) * TAU * 2));
+    else if (T < 1.45) jaw = 0.12;
+    else if (T < 1.65) jaw = 0.12 + 0.4 * Math.sin((T - 1.45) / 0.2 * PI);
+    else jaw = 0.04;
+    A.jaw.rotation.z = jaw;
+    A.roll.rotation.x = -dir * 2 * TAU * sstep(0.8, 1.45, T); // Todesrolle
+    showBlood(A, T >= 0.26);
+    if (T >= 0.22) {
+      atk.moved = true;
+      const s = T < 0.8 ? lerp(0.9, 0.74, sstep(0.24, 0.8, T)) : T < 1.45 ? 0.74 : 0.74 * (1 - sstep(1.45, 1.62, T));
+      if (s < 0.03) charRoot.visible = false;
+      else {
+        const inX = 0.12 - 0.35 * sstep(0.26, 1.45, T) - 0.5 * sstep(1.45, 1.62, T); // Rumpf im Maul, Beine ragen heraus
+        charAttach(A.mouth, inX + 0.92 * s / es, 0.03, 0, -PI / 2 + 0.3 * Math.sin(T * 8), 0, PI / 2, s / es, sstep(0.22, 0.3, T));
+      }
+    }
+    if (evt(1, 0.26)) { A.mouth.getWorldPosition(_av); bleed(_av.x, _av.y + 0.15, _av.z, 0, 0.9, 0, 0.9, 26, 4.0); pool(_av.x, _av.z, 0.8, 1.2); }
+    if (evt(2, 0.5) || evt(4, 0.74) || evt(16, 1.52)) { A.mouth.getWorldPosition(_av); bleed(_av.x, _av.y + 0.1, _av.z, 0, 1, 0, 0.7, 9, 3.2); }
+    if (T > 0.8 && T < 1.45 && Math.floor(T / 0.06) !== Math.floor((T - 0.02) / 0.06)) bleed(A.root.position.x, 0.5, A.root.position.z, 0, 0.7, 0, 1.1, 4, 4.0);
+    if (evt(8, 1.0)) pool(A.root.position.x, A.root.position.z, 1.4, 1.1);
+    const c = sstep(0.05, 0.6, T);
+    camAtk.dz = 2.6 * c; camAtk.dy = -1.0 * c; camAtk.ty = -0.5 * c; camAtk.tz = -4.5 * c;
+    camAtk.sh = imp(T, 0.27, 0.45) + (T > 0.8 && T < 1.45 ? 0.2 : 0);
+  }
+  // Adler: Normal rammt er die Figur und fliegt ueber sie hinweg; Brutal packt er sie mit den Krallen und traegt
+  // sie in den Himmel davon (dreht dabei ab), Blut tropft.
+  function seqEagle(A, T, B, tick) {
+    let f;
+    if (!B) {
+      const t = Math.max(0, T - 0.03);
+      A.root.position.set(atk.x + atk.side * 1.2 * t * t, EAGLE_Y + 1.8 * t + 7 * t * t, atk.z - 6 * t - 3 * t * t);
+      A.body.rotation.x = -0.55 * sstep(0, 0.2, T);
+      f = 0.25 + 0.75 * Math.sin(T * 19);
+      A.wingR.rotation.z = f; A.wingL.rotation.z = -f;
+      return;
+    }
+    const es = atk.sc * (1 + 0.38 * sstep(0, 0.16, T));
+    A.root.scale.setScalar(es);
+    if (T < 0.16) { // stoesst mit gespreizten Fluegeln und Krallen voran auf die Figur
+      const k = sstep(0, 0.16, T);
+      A.root.position.y += 0.5 * k; A.root.position.z -= 0.5 * k;
+      A.body.rotation.x = -0.45 * k;
+      f = 0.2 + 0.6 * k;
+    } else {
+      const u = (T - 0.16) / 1.74;
+      A.root.position.y += 0.5 + 7.6 * Math.pow(u, 1.5);
+      A.root.position.z += -0.5 + 5 * sstep(0.16, 1.9, T);
+      A.root.rotation.y = atk.ry + (atk.j > 0.5 ? PI : -PI) * sstep(0.3, 0.95, T);
+      A.body.rotation.x = lerp(-0.65, 0.15, sstep(0.16, 0.5, T));
+      f = 0.3 + 0.85 * Math.sin(T * 17);
+    }
+    A.wingR.rotation.z = f; A.wingL.rotation.z = -f;
+    showBlood(A, T >= 0.16);
+    if (T >= 0.14) {
+      atk.moved = true;
+      charAttach(A.talon, 0, -1.78 / es, 0.06 / es, 0.12 * Math.sin(T * 6), PI, 0.1 * Math.sin(T * 8), 1 / es, sstep(0.14, 0.22, T));
+    }
+    if (evt(1, 0.17)) { A.talon.getWorldPosition(_av); bleed(_av.x, _av.y - 0.25, _av.z, 0, 0.6, -0.4, 0.9, 30, 4.0); pool(atk.cx, atk.cz + 0.2, 0.55, 0.9); }
+    if (T > 0.2 && T < 1.75 && tick) { A.talon.getWorldPosition(_av); bleed(_av.x, _av.y - 1.0, _av.z, 0, -0.3, 0, 0.35, 2, 1.5, 1.0); }
+    camAtk.ty = 0.3 * Math.max(0, A.root.position.y - EAGLE_Y);
+    camAtk.dz = -0.5 * sstep(0.3, 1.9, T);
+    camAtk.sh = imp(T, 0.17, 0.4);
+  }
+  // Flugzeug: zieht hoch und kurvt seitlich davon. Brutal: Propeller trifft, Blutfontaene, die Figur wird im
+  // Salto weggeschleudert und landet auf dem Ruecken in ihrer Blutlache; das Flugzeug wackelt beim Wegfliegen.
+  function seqPlane(A, T, B, tick) {
+    // Brutal: wie ein Auto-Unfall - die Figur fliegt hoch ueber das langsam weiterfliegende Flugzeug, das erst danach
+    // hochzieht und seitlich wegkurvt. Normal: zieht gleich hoch und kurvt weg.
+    const s = atk.side, t = B ? Math.max(0, T - 0.04) : T, u = Math.max(0, t - (B ? 0.35 : 0.05));
+    const k = Math.min(1, u / 0.5), e = k * (2 - k);
+    A.root.position.set(atk.x - s * 7 * u * u, PLANE_Y + (B ? 0.3 : 1.5) * t + 10 * u * u, atk.z - (B ? 4 : 6) * t - 3 * u * u + (B ? 0.2 * sstep(0, 0.05, T) : 0));
+    A.root.rotation.set(-0.6 * e, atk.ry - s * 0.7 * e, s * 0.9 * e + (B ? 0.4 * Math.sin(T * 15) * (1 - sstep(0.1, 0.9, T)) : 0));
+    A.prop.rotation.z = T * 40;
+    if (!B) return;
+    showBlood(A, true);
+    atk.moved = true;
+    let cx, cy, cz;
+    if (T < PLANE_LAND) {
+      cx = atk.cx + s * 0.8 * T; cy = Math.max(0.38, 1.0 + atk.run.jumpY * (1 - T / PLANE_LAND) + 7.5 * T - 8.5 * T * T); cz = atk.cz - 2.3 * T;
+      charCenter(cx, cy, cz, -(PI / 2 + TAU) * T / PLANE_LAND, 0, s * 0.5 * Math.sin(T * 4), 1);
+    } else {
+      const w = T - PLANE_LAND, q = 1 - Math.exp(-w * 6);
+      cx = atk.cx + s * (0.8 * PLANE_LAND + 0.15 * q); cy = 0.38 + 0.2 * Math.abs(Math.sin(w * 10)) * Math.exp(-w * 8); cz = atk.cz - 2.3 * PLANE_LAND - 0.4 * q;
+      charCenter(cx, cy, cz, -PI / 2, 0, s * 0.25, 1);
+    }
+    if (evt(1, 0)) { bleed(atk.cx, 1.45, atk.cz + 0.3, 0, 0.9, -0.45, 0.8, 34, 4.6, 0.8); pool(atk.cx, atk.cz + 0.1, 0.5, 0.6); }
+    if (T < PLANE_LAND && tick) bleed(cx, cy, cz, 0, 0.2, 0, 0.5, 2, 1.2, 1.0);
+    if (evt(2, PLANE_LAND)) { bleed(cx, 0.3, cz, 0, 1, 0, 0.8, 16, 2.5); pool(cx, cz, 1.05, 1.1); }
+    camAtk.dz = -1.4 * sstep(0.1, 0.8, T); camAtk.dy = 0.8 * sstep(0.1, 0.8, T); camAtk.ty = -0.6 * sstep(0.3, 1.0, T); camAtk.tz = -5 * sstep(0, 0.6, T);
+    camAtk.sh = imp(T, 0, 0.5) + imp(T, PLANE_LAND, 0.25);
+  }
+  // Nashorn: Normal wirft es den Kopf hoch und schnaubt; Brutal senkt es den Kopf, rammt, spiesst die Figur auf
+  // und schleudert sie im Salto hoch - sie landet blutend vor ihm; danach schnaubt und stampft es.
+  function seqRhino(A, T, B, tick) {
+    if (!B) {
+      A.head.rotation.x = 0.08 - 0.8 * Math.sin(cl01(T / 0.45) * PI);
+      A.root.position.y += 0.05 * Math.abs(Math.sin(T * 14)) * (1 - sstep(0.3, 0.6, T));
+      if (evt(1, 0.42)) { A.head.localToWorld(_av.set(0, -0.23, 0.42)); spray(_av.x, _av.y, _av.z, 0, -0.15, -1, 0.35, FX_COLS.dust, 10, 2.2, -0.8, 1.2, 0.6, false); }
+      return;
+    }
+    let nod, lunge;
+    if (T < 0.12) { nod = lerp(0.08, 0.62, sstep(0, 0.12, T)); lunge = 0.55 * sstep(0, 0.12, T); }
+    else if (T < 0.32) { nod = lerp(0.62, -0.85, sstep(0.12, 0.3, T)); lunge = 0.55; }
+    else { nod = lerp(-0.85, 0.15, sstep(0.32, 0.62, T)) + 0.07 * Math.sin(T * 9) * sstep(0.6, 0.8, T); lunge = 0.55 - 0.25 * sstep(0.4, 0.9, T); }
+    A.root.position.z -= lunge;
+    A.root.position.y += T > 1.0 && T < 1.67 ? 0.06 * Math.max(0, Math.sin((T - 1.0) * TAU * 1.5)) : 0; // Stampfen
+    A.head.rotation.x = nod;
+    A.head.rotation.y = 0.3 * Math.sin(T * 8) * sstep(1.3, 1.45, T) * (1 - sstep(1.75, 1.9, T));
+    showBlood(A, T >= 0.12);
+    const s = atk.side;
+    let cx = atk.cx, cy = 0.95, cz = atk.cz;
+    if (T >= 0.1) {
+      atk.moved = true;
+      if (T < 0.2) { const q = sstep(0.1, 0.2, T); cy = lerp(0.95 + atk.run.jumpY, 1.9, q); cz = atk.cz + 0.1 * q; charCenter(cx, cy, cz, -0.6 * q, 0, 0, 1); }
+      else {
+        const u = Math.min(T, RHINO_LAND) - 0.2;
+        let rx = -0.6 - (PI / 2 + TAU - 0.6) * cl01(u / (RHINO_LAND - 0.2));
+        cx = atk.cx + s * 1.6 * u; cy = 1.9 + 7.6 * u - 8.5 * u * u; cz = atk.cz + 0.1 - 1.3 * u;
+        if (T >= RHINO_LAND) { const w = T - RHINO_LAND, q = 1 - Math.exp(-w * 6); cy = 0.38 + 0.18 * Math.abs(Math.sin(w * 10)) * Math.exp(-w * 8); cx += s * 0.15 * q; cz -= 0.3 * q; rx = -PI / 2; }
+        charCenter(cx, Math.max(0.38, cy), cz, rx, 0, s * 0.35 * Math.sin(u * 3), 1);
+      }
+    }
+    if (evt(1, 0.12)) { A.horn.getWorldPosition(_av); bleed(_av.x, _av.y, _av.z, 0, 0.5, -0.6, 0.9, 34, 4.5); }
+    if (T > 0.2 && T < RHINO_LAND && tick) bleed(cx, cy, cz, 0, 0.1, 0, 0.5, 2, 1.0, 1.0);
+    if (evt(2, RHINO_LAND)) { bleed(cx, 0.3, cz, 0, 1, 0, 0.8, 16, 2.5); pool(cx, cz, 1.05, 1.1); }
+    if (evt(4, 0.8) || evt(8, 1.55)) { A.head.localToWorld(_av.set(0, -0.23, 0.42)); spray(_av.x, _av.y, _av.z, 0, -0.15, -1, 0.35, FX_COLS.dust, 8, 2.2, -0.8, 1.2, 0.6, false); }
+    camAtk.ty = 1.2 * Math.sin(sstep(0.15, RHINO_LAND, T) * PI); camAtk.dz = -0.8 * sstep(0.2, 1.0, T); camAtk.dy = 0.3 * sstep(0.2, 1.0, T); camAtk.tz = -3 * sstep(0.1, 0.6, T);
+    camAtk.sh = imp(T, 0.12, 0.45) + imp(T, RHINO_LAND, 0.3);
+  }
+  // Totem: Normal blitzen die Augen und es bebt; Brutal reisst es das Maul auf, die Figur fliegt kopfueber hinein,
+  // das Maul schlaegt zu, Blut spritzt aus dem Maul und rinnt die Front hinab.
+  function seqTotem(A, T, B) {
+    if (!B) {
+      const f = T < 0.65 ? 0.5 + 0.5 * Math.sin(T * 38) : 0;
+      matTotemEye.color.copy(EYE_Y).lerp(T < 0.3 ? EYE_W : EYE_R, f);
+      A.root.position.x += Math.sin(T * 70) * 0.035 * (1 - sstep(0, 0.45, T));
+      A.top.rotation.x = -0.22 * Math.sin(cl01(T / 0.3) * PI);
+      return;
+    }
+    let open;
+    if (T < 0.55) open = -1.2 * sstep(0, 0.16, T);
+    else if (T < 0.62) open = lerp(-1.2, 0.06, sstep(0.55, 0.62, T));
+    else if (T < 0.68) open = lerp(0.06, 0, sstep(0.62, 0.68, T));
+    else if (T < 1.45) open = -0.12 * Math.max(0, Math.sin((T - 0.68) * TAU * 2.2));
+    else open = 0;
+    A.top.rotation.x = open;
+    A.root.scale.setScalar(atk.sc * (1 + 0.12 * sstep(0, 0.2, T) - 0.12 * sstep(0.6, 0.8, T)));
+    A.body.rotation.x = 0.1 * sstep(0, 0.2, T) - 0.1 * sstep(0.55, 0.72, T);
+    matTotemEye.color.copy(EYE_R).lerp(EYE_W, 0.12 + 0.12 * Math.sin(T * 12));
+    A.blood[0].visible = T >= 0.6; A.blood[1].visible = T >= 0.62;
+    A.rills.scale.y = Math.max(1e-3, sstep(0.62, 1.6, T));
+    if (T >= 0.1) {
+      atk.moved = true;
+      if (T >= 0.6) charRoot.visible = false;
+      else {
+        A.mouth.getWorldPosition(_av);
+        const k = sstep(0.1, 0.56, T);
+        charCenter(lerp(atk.cx, _av.x, k), lerp(0.95 + atk.run.jumpY, _av.y, k) + 0.7 * Math.sin(k * PI), lerp(atk.cz, _av.z, k), 1.5 * k, 0.5 * Math.sin(k * PI), 0, 1 - 0.5 * k);
+      }
+    }
+    const fz = atk.z - 0.5 * atk.sc, my = 1.15 * atk.sc;
+    if (evt(1, 0.6)) {
+      burst(atk.x, my, fz, FX_COLS.dust, 14, 3, 6, 1.2, 0.6);
+      for (let i = -1; i <= 1; i += 2) bleed(atk.x - i * 0.62, my, fz, -i * 0.9, 0.5, -0.8, 0.45, 22, 4.5);
+      bleed(atk.x, my, fz, 0, 0.3, -1, 0.5, 18, 4.0);
+      pool(atk.x, fz - 0.25, 0.8, 1.0);
+    }
+    if (evt(2, 0.86) || evt(4, 1.08) || evt(8, 1.3)) for (let i = -1; i <= 1; i += 2) bleed(atk.x - i * 0.6, my, fz, -i * 0.7, 0.4, -0.7, 0.4, 9, 3.6);
+    if (evt(16, 0.95)) pool(atk.x, fz - 0.15, 1.25, 1.0);
+    camAtk.dz = 1.5 * sstep(0.1, 0.6, T); camAtk.dy = -0.5 * sstep(0.1, 0.6, T); camAtk.ty = 0.5 * sstep(0.1, 0.6, T); camAtk.tz = -4 * sstep(0.1, 0.6, T);
+    camAtk.sh = imp(T, 0.6, 0.6) + imp(T, 0.86, 0.15) + imp(T, 1.08, 0.15);
+  }
+  // Baumstamm / Tor (Brutal): heutiger Sturz + Blutspritzer beim Aufprall, Lache unter dem Kopf
+  function seqClassic(T, gate) {
+    if (evt(1, 0)) {
+      if (gate) { bleed(atk.cx, 1.42, atk.z - 0.3, 0, 0.3, -1, 0.7, 30, 4.4); decal(atk.x, HIGH_BEAM_Y, atk.z - HIGH_BEAM_R - 0.03, -PI / 2, atk.ry - PI, 0.3, 0.17, 0.15, 0); }
+      else { bleed(atk.cx, 0.55, atk.cz + 0.32, 0, 0.7, -0.5, 0.8, 22, 3.6); decal(atk.x, 0.45, atk.z - 0.44, -PI / 2, atk.ry - PI, 0.26, 0.2, 0.15, 0); }
+    }
+    if (evt(2, 0.36)) { bleed(atk.cx, 0.2, atk.cz - 1.35, 0, 1, 0, 0.8, 18, 2.6); pool(atk.cx, atk.cz - 1.32, 0.9, 1.4); }
+    const c = sstep(0.1, 1.2, T);
+    camAtk.dz = 0.3 * c; camAtk.dy = -0.2 * c; camAtk.ty = -0.5 * c; camAtk.tz = -4.5 * c;
+    camAtk.sh = imp(T, 0, 0.3);
+  }
+  // Schild-Treffer auf ein Tier: Kopie wird taumelnd weggeschleudert (Brutal mit Blut)
+  const tum = { A: null, t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, s: 1, off: 0, floor: 0, brutal: false };
+  function startTumble(v, x, z) {
+    if (tum.A) tum.A.root.visible = false;
+    const A = tumblers[v];
+    resetActor(A);
+    A.root.visible = true;
+    const lane = Math.round(-x / L.LANE_WIDTH + 1), j = obsJ(lane, z), fly = v === 'eagle' || v === 'plane';
+    tum.A = A; tum.t = 0; tum.brutal = brutalNow && v !== 'plane';
+    tum.off = fly ? 0 : v === 'rhino' ? 1.2 : 0.34;
+    tum.floor = fly ? 0.35 : tum.off * 0.6;
+    tum.x = x; tum.y = fly ? (v === 'eagle' ? EAGLE_Y : PLANE_Y) : tum.off; tum.z = z;
+    tum.rx = 0; tum.ry = obsRy(v, j); tum.rz = 0; tum.s = obsSc(v, j);
+    tum.vx = (Math.random() - 0.5) * 3; tum.vy = fly ? 4 + Math.random() * 2 : 5.5 + Math.random() * 2; tum.vz = lastSpeed * 0.55 + 4;
+    tum.wx = 5 + Math.random() * 5; tum.wy = (Math.random() - 0.5) * 6; tum.wz = (Math.random() - 0.5) * 8;
+    if (tum.brutal) bleed(x, tum.y + 0.2, z, 0, 0.6, 0.6, 0.9, 30, 4.5);
+    else burst(x, tum.y, z, FX_CRASH[v] || FX_COLS.crash, 14, 3.5, 10, 1.1, 0.6);
+  }
+  function updateTumble(dt) {
+    const A = tum.A;
+    if (!A) return;
+    tum.t += dt;
+    if (tum.t > 1.3) { A.root.visible = false; tum.A = null; return; }
+    tum.vy -= 16 * dt;
+    tum.x += tum.vx * dt; tum.y += tum.vy * dt; tum.z += tum.vz * dt;
+    if (tum.y < tum.floor && tum.vy < 0) { tum.y = tum.floor; tum.vy *= -0.35; tum.vx *= 0.6; tum.vz *= 0.5; tum.wx *= 0.5; tum.wz *= 0.5; }
+    tum.rx += tum.wx * dt; tum.ry += tum.wy * dt; tum.rz += tum.wz * dt;
+    const k = tum.t > 0.85 ? Math.max(0.001, (1.3 - tum.t) / 0.45) : 1;
+    A.root.rotation.set(tum.rx, tum.ry, tum.rz);
+    A.root.scale.setScalar(tum.s * k);
+    _v1.set(0, -tum.off * tum.s * k, 0).applyQuaternion(A.root.quaternion);
+    A.root.position.set(tum.x + _v1.x, tum.y + _v1.y, tum.z + _v1.z);
+    if (A.jaw) A.jaw.rotation.z = 0.5 + 0.4 * Math.sin(tum.t * 20);
+    if (A.wingR) { const f = 0.3 + 0.8 * Math.sin(tum.t * 22); A.wingR.rotation.z = f; A.wingL.rotation.z = -f; }
+    if (A.prop) A.prop.rotation.z = tum.t * 30;
+    if (A.head) A.head.rotation.x = 0.4 * Math.sin(tum.t * 12);
+    if (tum.brutal && tum.t < 0.9 && Math.floor(tum.t / 0.07) !== Math.floor((tum.t - dt) / 0.07)) bleed(tum.x, tum.y, tum.z, 0, -0.2, 0, 0.5, 2, 1.0, 1.0);
+  }
+
+  // ---------- Test-Hilfen fuer die Tiere (?wzoo=1, ?wattack=<variante>) ----------
+  // wattack: wartet am Start, bis shot.html vorspult (invuln 1e6) oder 6 s vergangen sind, setzt dann die Variante
+  // in die Spur der Figur und haelt die Unverwundbarkeit aus -> Absturz ~0.23 s nach Beginn des Vorspulens.
+  // Testmodi: Lauf auf 470 m setzen (Erstlauf-Hinweise sind dann aus) und den Kurs erst ab +70 m weiter erzeugen
+  function testJump(run) {
+    if (run.distance < 470) run.distance = 470;
+    const z = run.distance, g = z + 70;
+    run.obstacles = run.obstacles.filter(o => o.z > g);
+    run.pickups = run.pickups.filter(p => p.z > g);
+    if (!(run.genZ > g)) {
+      run.genZ = g; run.queue = [];
+      run.lastRow = { z: g, lanes: [null, null, null], safe: [0, 1, 2], empty: true, gapZ: 10, gapT: 1, calm: false };
+      if (Number.isFinite(run.coinZ)) run.coinZ = g;
+    }
+    return z;
+  }
+  function testAttack(run) {
+    let S = run._watk;
+    if (!S) { testJump(run); S = run._watk = { t0: performance.now(), px: run.distance, o: null }; }
+    if (!S.o) {
+      const adv = run.invuln > 1e5;
+      if (adv || performance.now() - S.t0 > 6000) {
+        const type = VTYPE[ATTACK], lane = L.laneIndex(run.lane), sp = run.speed || 10;
+        const reach = (L.HITBOX && L.HITBOX[type] ? L.HITBOX[type].halfZ : 0.3) + (L.PLAYER_HALF_Z || 0.3);
+        const z = run.distance + (adv ? reach + sp * 0.2 : 12);
+        run.obstacles = run.obstacles.filter(o => o.z < run.distance - 3 || o.z > z + 40);
+        S.o = { type, lane, z, hit: false, dead: false, variant: ATTACK };
+        S.adv = adv;
+        run.obstacles.push(S.o);
+      } else { run.distance = S.px; run.invuln = Math.max(run.invuln, 50); }
+    }
+    if (S.o && !S.o.hit && !run.dead) { run.invuln = 0; if (run.power) run.power.schild = 0; }
+    // Ende des Vorspulens (shot.html setzt invuln zurueck): Ablauf einfrieren -> Screenshot zeigt genau T = adv - ~0.23 s
+    if (S.adv && run.dead && run.invuln > 0) S.frozen = true;
+  }
+
   // ---------- Hindernisse / Pickups (kompakt jedes Frame) ----------
   // Ueberholte Hindernisse (hinter der Figur) versinken schnell im Boden und werden schmaler, damit sie
   // auf Handy/iPad hoch nicht den Vordergrund fuellen und die Figur nicht verdecken. Kommende Hindernisse
@@ -1674,18 +2580,72 @@ export function createWorld(canvas) {
   const PASS_START = -0.35, PASS_LEN = 1.2;
   const SINK = { low: 1.15, high: 3.5, block: 3.3 };
   const OBS_T = { low: 0, high: 1, block: 2 };
-  const lastObsX = new Float32Array(OBS_CAP * 3), lastObsZ = new Float32Array(OBS_CAP * 3), lastObsT = new Uint8Array(OBS_CAP * 3);
-  let lastObsN = 0; // Hindernisse des letzten Frames (fuer die Farben der Schild-Truemmer)
-  function syncObstacles(run, px) {
+  const lastObsX = new Float32Array(OBS_CAP * 3), lastObsZ = new Float32Array(OBS_CAP * 3), lastObsT = new Uint8Array(OBS_CAP * 3), lastObsV = new Uint8Array(OBS_CAP * 3);
+  let lastObsN = 0; // Hindernisse des letzten Frames (Truemmer-/Taumel-Variante beim Schild, Partikelfarben beim Absturz)
+  // Tiere zeichnen: Rumpf-Matrix (mA) + bewegliches Teil relativ dazu (mC = Teil-Matrix, z. B. Nashornkopf)
+  const mA = new THREE.Matrix4(), mB = new THREE.Matrix4(), mC = new THREE.Matrix4(), mSn = new THREE.Matrix4();
+  const aniN = { croc: 0, eagle: 0, plane: 0, rhino: 0 };
+  function compose(m, x, y, z, rx, ry, rz, sx, sy, sz) { tmpP.set(x, y, z); tmpE.set(rx, ry, rz, 'ZYX'); tmpQ.setFromEuler(tmpE); tmpS.set(sx, sy, sz); return m.compose(tmpP, tmpQ, tmpS); }
+  function setPart(mesh, i, base, x, y, z, rx, ry, rz, sx) { compose(mB, x, y, z, rx, ry, rz, sx, 1, 1); mC.multiplyMatrices(base, mB); mesh.setMatrixAt(i, mC); }
+  function drawCroc(x, y, z, ry, sxz, sy, jaw) {
+    const n = aniN.croc; if (n >= ANI_CAP) return; aniN.croc = n + 1;
+    compose(mA, x, y, z, 0, ry, 0, sxz, sy, sxz);
+    ani.crocBody.setMatrixAt(n, mA);
+    setPart(ani.crocJaw, n, mA, CROC_HINGE[0], CROC_HINGE[1], CROC_HINGE[2], 0, 0, jaw, 1);
+  }
+  function drawRhino(x, y, z, ry, sc, sxz, sy, nod, shake) {
+    const n = aniN.rhino; if (n >= ANI_CAP) return; aniN.rhino = n + 1;
+    compose(mA, x, y, z, 0, ry, 0, sc * sxz, sc * sy, sc * sxz);
+    ani.rhinoBody.setMatrixAt(n, mA);
+    setPart(ani.rhinoHead, n, mA, RHINO_NECK[0], RHINO_NECK[1], RHINO_NECK[2], nod, shake, 0, 1);
+  }
+  function drawEagle(x, y, z, pitch, ry, roll, flap) {
+    const n = aniN.eagle; if (n >= ANI_CAP) return; aniN.eagle = n + 1;
+    compose(mA, x, y, z, pitch, ry, roll, 1, 1, 1);
+    ani.eagleBody.setMatrixAt(n, mA);
+    setPart(ani.eagleWing, n * 2, mA, EAGLE_SH[0], EAGLE_SH[1], EAGLE_SH[2], EAGLE_WP, 0, flap, 1);
+    setPart(ani.eagleWing, n * 2 + 1, mA, -EAGLE_SH[0], EAGLE_SH[1], EAGLE_SH[2], EAGLE_WP, 0, -flap, -1); // gespiegelt
+  }
+  function drawPlane(x, y, z, pitch, ry, roll, prop) {
+    const n = aniN.plane; if (n >= ANI_CAP) return; aniN.plane = n + 1;
+    compose(mA, x, y, z, pitch, ry, roll, 1, 1, 1);
+    ani.planeBody.setMatrixAt(n, mA);
+    setPart(ani.planeProp, n, mA, PLANE_PROP[0], PLANE_PROP[1], PLANE_PROP[2], 0, 0, prop, 1);
+  }
+  // Abflug ueberholter Flieger (die Logik entfernt sie ab rel < -2.5): Adler dreht zur Seite ab und steigt steil,
+  // das Flugzeug zieht hoch und kurvt seitlich weg. Eigene Liste, laeuft ~1.5 s nach.
+  const DEP_CAP = 8;
+  const depV = new Uint8Array(DEP_CAP), depX = new Float32Array(DEP_CAP), depZ = new Float32Array(DEP_CAP), depT = new Float32Array(DEP_CAP), depJ = new Float32Array(DEP_CAP);
+  let depN = 0, nextSnort = 0;
+  function addDeparture(v, x, z, j) {
+    if (depN >= DEP_CAP) return;
+    const k = depN++;
+    depV[k] = v === 'eagle' ? 1 : 2; depX[k] = x; depZ[k] = z; depT[k] = 0; depJ[k] = j;
+  }
+  function updateDepartures(dt) {
+    let i = 0;
+    while (i < depN) {
+      depT[i] = Number.isFinite(DEP_HOLD) ? Math.min(DEP_HOLD, depT[i] + dt) : depT[i] + dt;
+      if (depT[i] > 1.5) { const j = --depN; depV[i] = depV[j]; depX[i] = depX[j]; depZ[i] = depZ[j]; depT[i] = depT[j]; depJ[i] = depJ[j]; continue; }
+      i++;
+    }
+  }
+  function setCount(m, n) { m.count = n; m.visible = n > 0; if (n) m.instanceMatrix.needsUpdate = true; }
+  function syncObstacles(run, px, time) {
     let nl = 0, nh = 0, nb = 0;
+    aniN.croc = 0; aniN.eagle = 0; aniN.plane = 0; aniN.rhino = 0;
     lastObsN = 0;
+    idleTime = time;
+    let snortD = 1e9;
     if (run) {
       const obs = run.obstacles;
       for (let i = 0; i < obs.length; i++) {
         const o = obs[i];
         if (o.dead || o.z < px - 20 || o.z > px + 175) continue;
+        if (atk.hide && o.lane === atk.lane && Math.abs(o.z - atk.z) < 0.05) continue; // Akteur spielt den Absturz
+        const v = variantOf(run, o);
         const x = LX(o.lane);
-        const j = ((o.z * 7.31 + o.lane * 1.7) % 1 + 1) % 1;
+        const j = obsJ(o.lane, o.z);
         const rel = o.z - px;
         let y = 0, sxz = 1;
         if (rel < PASS_START) {
@@ -1694,24 +2654,67 @@ export function createWorld(canvas) {
           y = -e * (SINK[o.type] || 3.3);
           sxz = 1 - 0.3 * e;
         }
-        if (o.type === 'low') { if (nl < OBS_CAP) setInst(obsMesh.low, nl++, x, y, o.z, 0, PI + (j - 0.5) * 0.16, 0, sxz, 1, sxz); }
-        else if (o.type === 'high') { if (nh < OBS_CAP) setInst(obsMesh.high, nh++, x, y, o.z, 0, PI + (j - 0.5) * 0.08, 0, sxz, 1, sxz); }
-        else if (nb < OBS_CAP) {
-          const ry = PI + (j - 0.5) * 0.2, sc = 0.97 + j * 0.06;
-          setInst(obsMesh.block, nb, x, y, o.z, 0, ry, 0, sc * sxz, sc, sc * sxz);
-          setInst(obsGlow, nb, x, y, o.z, 0, ry, 0, sc * sxz, sc, sc * sxz);
-          nb++;
-        }
         if (lastObsN < lastObsX.length) {
           lastObsX[lastObsN] = x; lastObsZ[lastObsN] = o.z;
           lastObsT[lastObsN] = OBS_T[o.type] !== undefined ? OBS_T[o.type] : 2;
+          lastObsV[lastObsN] = VIDX[v];
           lastObsN++;
         }
+        const ry = obsRy(v, j);
+        if (v === 'log') { if (nl < OBS_CAP) setInst(obsMesh.low, nl++, x, y, o.z, 0, ry, 0, sxz, 1, sxz); }
+        else if (v === 'gate') { if (nh < OBS_CAP) setInst(obsMesh.high, nh++, x, y, o.z, 0, ry, 0, sxz, 1, sxz); }
+        else if (v === 'totem') {
+          if (nb < OBS_CAP) {
+            const sc = obsSc(v, j);
+            setInst(obsMesh.block, nb, x, y, o.z, 0, ry, 0, sc * sxz, sc, sc * sxz);
+            setInst(obsGlow, nb, x, y, o.z, 0, ry, 0, sc * sxz, sc, sc * sxz);
+            nb++;
+          }
+        } else if (v === 'croc') { // Kiefer oeffnet/schliesst langsam, atmet
+          const w = 0.5 + 0.5 * Math.sin(time * 1.25 + j * 17);
+          drawCroc(x, y, o.z, ry, sxz, 1 + 0.025 * Math.sin(time * 2.3 + j * 5), 0.08 + 0.44 * w * w);
+        } else if (v === 'rhino') { // nickt, schuettelt den Kopf, stampft ab und zu, schnaubt (naechstes Nashorn)
+          const ph = time * 2.1 + j * 13;
+          const stomp = Math.pow(Math.max(0, Math.sin(time * 1.6 + j * 7)), 16) * 0.06;
+          drawRhino(x, y + stomp, o.z, ry, obsSc(v, j), sxz, 1 + 0.012 * Math.sin(ph * 1.5), 0.05 + 0.1 * Math.sin(ph), 0.2 * Math.pow(Math.sin(time * 0.75 + j * 4), 5));
+          if (rel > 7 && rel < 32 && rel < snortD) { snortD = rel; mSn.copy(mC); }
+        } else { // Adler / Flugzeug: halten ab 25 m vor der Figur ihre logische Position; davor Anflug, danach Abflug
+          if (rel < PASS_START && o.hit) { if (!o._wd) { o._wd = 1; addDeparture(v, x, o.z, j); } continue; }
+          const e = rel > 25 ? rel - 25 : 0;
+          if (v === 'eagle') {
+            const ph = time * 7 + j * 20;
+            let ey = EAGLE_Y + Math.sin(ph * 0.5) * 0.035, ez = o.z, pitch = 0, flap = 0.18 + 0.42 * Math.sin(ph);
+            if (e > 0) { const k = Math.min(1, e / 25); ey += Math.min(9, e * e / (e + 12) * 0.42); ez += e * 0.35; pitch = 0.45 * k; flap = flap * (1 - k) + (0.3 + 0.1 * Math.sin(ph * 0.5)) * k; }
+            drawEagle(x, ey, ez, pitch, ry, 0, flap);
+          } else {
+            const ph = time + j * 10;
+            let py = PLANE_Y + Math.sin(ph * 2.3) * 0.03, pz = o.z, pitch = Math.sin(ph * 1.3) * 0.025, roll = Math.sin(ph * 1.7) * 0.07;
+            if (e > 0) { const k = Math.min(1, e / 20); py += Math.min(6, e * e / (e + 14) * 0.22); pz += e * 0.9; pitch += 0.1 * k; roll += Math.sin(e * 0.12 + j * 6) * 0.3 * k; }
+            drawPlane(x, py, pz, pitch, ry, roll, time * 38 + j * 9);
+          }
+        }
+      }
+    }
+    for (let i = 0; i < depN; i++) {
+      const t = depT[i], j = depJ[i], x = depX[i], side = x > 0.5 ? 1 : x < -0.5 ? -1 : (j > 0.5 ? 1 : -1);
+      // steil nach oben und zur Seite: die nachfolgende Kamera holt sie ein, sie muessen vorher aus dem Bild sein
+      if (depV[i] === 1) {
+        const k = Math.min(1, t / 0.3), e = k * k * (3 - 2 * k);
+        drawEagle(x + side * (3 * t + 8 * t * t), EAGLE_Y + 4 * t + 14 * t * t, depZ[i] + 1.5 * t, -0.45 * e, obsRy('eagle', j) - side * e * PI * 0.5, 0, 0.2 + 0.65 * Math.sin(time * 15 + j * 20));
+      } else {
+        const k = Math.min(1, t / 0.4), e = k * (2 - k);
+        drawPlane(x + side * (2 * t + 10 * t * t), PLANE_Y + 4 * t + 22 * t * t, depZ[i] - 5 * t, -0.75 * e, obsRy('plane', j) - side * 0.7 * e, -side * 0.9 * e, time * 38 + j * 9);
       }
     }
     obsMesh.low.count = nl; obsMesh.high.count = nh; obsMesh.block.count = nb; obsGlow.count = nb;
     obsMesh.low.instanceMatrix.needsUpdate = true; obsMesh.high.instanceMatrix.needsUpdate = true;
     obsMesh.block.instanceMatrix.needsUpdate = true; obsGlow.instanceMatrix.needsUpdate = true;
+    setCount(ani.crocBody, aniN.croc); setCount(ani.crocJaw, aniN.croc); setCount(ani.eagleBody, aniN.eagle); setCount(ani.eagleWing, aniN.eagle * 2);
+    setCount(ani.planeBody, aniN.plane); setCount(ani.planeProp, aniN.plane); setCount(ani.rhinoBody, aniN.rhino); setCount(ani.rhinoHead, aniN.rhino);
+    if (snortD < 1e9 && !LQ && time > nextSnort) { // Schnauben: zwei Dampfwoelkchen aus den Nuestern
+      nextSnort = time + 1.1 + Math.random() * 0.9;
+      for (let s = -1; s <= 1; s += 2) { _av.set(s * 0.06, -0.23, 0.4).applyMatrix4(mSn); spray(_av.x, _av.y, _av.z, 0, -0.25, -1, 0.3, FX_COLS.dust, 3, 1.4, -1.2, 0.8, 0.45, false); }
+    }
   }
   function syncPickups(run, time, px) {
     let ci = 0, hi = 0;
@@ -1748,7 +2751,8 @@ export function createWorld(canvas) {
 
   // ---------- Test-Szenen (?wscene=high|pass|shield): feste Anordnung um die Figur, Lauf eingefroren ----------
   // high: HIGH-Tor genau ueber der Figur (mit ?wpose=slide / ?wcam=side), pass: gerade ueberholte Hindernisse,
-  // shield: Schild-Bruch (Truemmer) - Effekte frieren nach ?wt=<s> (Standard 0.24) ein, ?wkind=low|high|block.
+  // shield: Schild-Bruch (Truemmer) - Effekte frieren nach ?wt=<s> (Standard 0.24) ein, ?wkind=low|high|block
+  // oder eine Variante (croc|eagle|plane|rhino: das Tier wird taumelnd weggeschleudert).
   function testScene(run, dt) {
     let S = run._wscene;
     if (!S) {
@@ -1760,7 +2764,7 @@ export function createWorld(canvas) {
       const C = (lane, dz) => run.pickups.push({ kind: 'coin', lane, z: z + dz, y: L.COIN_Y, taken: false });
       if (SCENE === 'high') { O('high', 1, 0); if (CAMT !== 'side') { O('block', 0, 0); O('low', 2, 0); } O('high', 2, 10); O('block', 1, 14); }
       else if (SCENE === 'pass') { O('block', 0, -1.0); O('high', 2, -1.5); O('block', 0, 7); O('low', 1, 12); O('high', 2, 15); for (let i = 0; i < 6; i++) C(1, 2.5 + i * 1.4); }
-      else if (SCENE === 'shield') { for (let i = 0; i < 5; i++) C(1, 5 + i * 1.4); fx('shield', L.laneToX(run.lane), 1.2, z + 0.6, QS.get('wkind') || 'block'); }
+      else if (SCENE === 'shield') { for (let i = 0; i < 5; i++) C(1, 5 + i * 1.4); { const wk = QS.get('wkind') || 'block'; fx('shield', L.laneToX(run.lane), 1.2, z + 0.6, VTYPE[wk] || wk, VTYPE[wk] ? wk : undefined); } }
     }
     run.invuln = 1e6;
     if (!S.frozen) {
@@ -1774,7 +2778,7 @@ export function createWorld(canvas) {
 
   // ---------- Haupt-Update ----------
   let lastThemeApplied = 'dschungel';
-  let lastMode = '', pvAngle0 = 0, lastSpeed = 10;
+  let lastMode = '', pvAngle0 = 0, lastSpeed = 10, lastRunObj = null;
   function update(dt, view) {
     dt = Math.min(Math.max(dt || 0, 0), 0.1);
     const t = performance.now() / 1000;
@@ -1782,13 +2786,20 @@ export function createWorld(canvas) {
     const theme = view.profile && view.profile.world ? view.profile.world : 'dschungel';
     if (theme !== lastThemeApplied) { applyTheme(theme); lastThemeApplied = theme; }
     if (!lineup) setSkin(SKIN_OVR || view.skin || (view.profile ? view.profile.skin : 'entdecker'));
+    brutalNow = isBrutal(view);
+    if (run !== lastRunObj) { // neuer Lauf / Menue: Abfluege + Taumel-Kopie weg
+      lastRunObj = run; depN = 0; nPart = 0; ringT = popT = 0;
+      if (tum.A) { tum.A.root.visible = false; tum.A = null; }
+    }
 
     if (POSE && run) { // Test-Hilfe: Pose fuer Screenshots erzwingen
       if (POSE === 'jump') { run.jumping = true; run.jumpY = 1.1; run.jumpV = 3; }
       else if (POSE === 'slide') { run.slide = 0.5; }
       else if (POSE === 'dead') { run.dead = true; view.deadT = 1; }
     }
-    const fxDt = SCENE && run ? testScene(run, dt) : dt;
+    let fxDt = SCENE && run ? testScene(run, dt) : dt;
+    if (ATTACK && run) { testAttack(run); if (run._watk.frozen) fxDt = 0; }
+    if (ZOO && run && run._wzoo && Number.isFinite(FREEZE)) run.distance = run._wzoo + FREEZE;
     const px = run ? run.distance : 0;
     const base = Math.floor((px - SEG_BACK) / SEG);
     if (DEMO && run && !run._wdemo) { // Test-Hilfe (?wdemo=1): alle Hindernis-Arten + Power-ups direkt voraus
@@ -1801,20 +2812,29 @@ export function createWorld(canvas) {
         { kind: 'power', power: 'double', lane: 2, z: z + 20, y: 1.15, taken: false });
       for (let i = 0; i < 5; i++) run.pickups.push({ kind: 'coin', lane: 0, z: z + 3 + i * 1.2, y: 0.9, taken: false }, { kind: 'coin', lane: 2, z: z + 4 + i * 1.2, y: 0.9, taken: false });
     }
+    if (ZOO && run && !run._wzoo) { // Test-Hilfe (?wzoo=1): alle 7 Varianten direkt voraus, Figur unverwundbar
+      const z = run._wzoo = testJump(run);
+      run.obstacles = run.obstacles.filter(o => o.z < z - 5 || o.z > z + 60);
+      const add = (v, lane, dz) => run.obstacles.push({ type: VTYPE[v], lane, z: z + dz, hit: false, dead: false, variant: v });
+      add('croc', 0, 9); add('log', 2, 9); add('eagle', 1, 14); add('plane', 0, 20); add('gate', 2, 20); add('rhino', 1, 27); add('totem', 2, 33);
+      run.invuln = 1e6;
+    }
     if (base !== segBase) relayout(base);
 
     // Lauf-Objekte (Hindernisse, Muenzen, Effekte an der Figur) nur im Lauf; Menue/Shop zeigen nur die Figur
     const showRun = !!run && view.mode === 'run';
     if (run) lastSpeed = run.dead ? 0 : (run.speed || 10);
 
-    // Figur
+    // Figur (Absturz-Ablaeufe ueberschreiben Lage/Groesse/Sichtbarkeit danach in attackUpdate)
     const lx = run ? LX(run.lane) : 0;
-    const jy = showRun ? run.jumpY : 0;
+    const jy = showRun ? run.jumpY * (run.dead ? 1 - sstep(0.1, 0.45, view.deadT || 0) : 1) : 0;
     charRoot.position.set(lx, jy, px);
+    charRoot.scale.set(1, 1, 1);
+    charRoot.visible = true;
     if (view.mode === 'preview') { // Drehteller: startet zur Kamera gewandt, dreht mit previewAngle
       if (lastMode !== 'preview') { pvAngle0 = view.previewAngle || 0; pvCamA = lx > 0.5 ? -0.3 : 0.3; }
-      charRoot.rotation.y = pvCamA + ((view.previewAngle || 0) - pvAngle0);
-    } else charRoot.rotation.y = 0;
+      charRoot.rotation.set(0, pvCamA + ((view.previewAngle || 0) - pvAngle0), 0);
+    } else charRoot.rotation.set(0, 0, 0);
     lastMode = view.mode;
     blob.position.set(lx, 0.085, px);
     const bs = Math.max(0.45, 1 - jy * 0.25);
@@ -1825,7 +2845,14 @@ export function createWorld(canvas) {
       charParts.group.rotation.z = dl * 0.22;
       charParts.group.rotation.y = -dl * 0.25;
     } else if (charParts) { charParts.group.rotation.z = 0; charParts.group.rotation.y = 0; }
+    // Absturz-Ablauf (Akteur + Figur), solange der Lauf tot ist; Revive/neuer Lauf/Menue beendet ihn
+    const dying = showRun && !!run.dead;
+    if (dying && (!atk.on || atk.run !== run)) attackStart(run, view);
+    else if (!dying && atk.on) attackStop();
+    if (atk.on) attackClock(view, dt);
     animateChar(dt, view, t);
+    if (atk.on) attackUpdate();
+    updateStars(atk.on && !atk.brutal && atk.T > 0.28, t);
     // Power-up-Effekte
     const pw = showRun && !run.dead ? run.power : null;
     shieldBubble.visible = !!(pw && pw.schild > 0);
@@ -1859,36 +2886,48 @@ export function createWorld(canvas) {
     }
     shockRing.visible = ringT > 0;
 
-    syncObstacles(showRun ? run : null, px);
+    updateDepartures(fxDt);
+    syncObstacles(showRun ? run : null, px, view.time || t);
     syncPickups(showRun ? run : null, view.time || t, px);
     updateParticles(fxDt);
     updateDebris(fxDt);
+    updateTumble(fxDt);
+    updateDecals(fxDt);
     updateMotes(dt, px, t);
     updateCamera(dt, view, canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight, t);
     if (lineup) { lineup.position.set(0, 0, px); charRoot.visible = false; blob.visible = false; camera.position.set(0, 1.6, px + 6.4); camera.fov = 50; camera.updateProjectionMatrix(); camera.lookAt(0, 0.85, px - 0.6); }
     if (!NR) renderer.render(scene, camera);
-    if (STATS && !NR) document.title = 'WSTATS calls=' + renderer.info.render.calls + ' tris=' + renderer.info.render.triangles + ' geos=' + renderer.info.memory.geometries;
+    if (STATS) document.title = 'WSTATS calls=' + renderer.info.render.calls + ' tris=' + renderer.info.render.triangles + ' geos=' + renderer.info.memory.geometries +
+      ' atk=' + (atk.on ? atk.v + '@' + atk.T.toFixed(2) + (atk.brutal ? 'B' : 'N') : '-') + ' dec=' + decN + ' part=' + nPart + ' ani=' + (aniN.croc + aniN.eagle + aniN.plane + aniN.rhino) + ' vis=' + (charRoot.visible ? 1 : 0);
   }
 
   // ---------- Oeffentliche API ----------
-  // Typ des Hindernisses, das im letzten Frame bei (x, z) stand (Welt-Koordinaten) -> Truemmer-Farben
-  function obsTypeNear(x, z) {
-    let best = 2, bd = 9;
+  // Hindernis, das im letzten Frame bei (x, z) stand (Welt-Koordinaten): Index in lastObs* oder -1
+  function obsNear(x, z) {
+    let best = -1, bd = 9;
     for (let i = 0; i < lastObsN; i++) {
       const dx = Math.abs(lastObsX[i] - x), dz = Math.abs(lastObsZ[i] - z);
-      if (dx < 1.2 && dz < 2.5 && dx + dz < bd) { bd = dx + dz; best = lastObsT[i]; }
+      if (dx < 1.2 && dz < 2.5 && dx + dz < bd) { bd = dx + dz; best = i; }
     }
     return best;
   }
-  // fx(type, x, y, z[, kind]): x in Logik-Koordinaten; kind (optional) = Hindernis-Typ beim Schild-Bruch
-  function fx(type, x, y, z, kind) {
+  // fx(type, x, y, z[, kind[, variant]]): x in Logik-Koordinaten; kind/variant (optional) = getroffenes Hindernis
+  // beim Schild-Bruch (Tier -> taumelt weg, Brutal mit Blut; Baumstamm/Tor/Totem -> Truemmer wie bisher)
+  function fx(type, x, y, z, kind, variant) {
     x = -x; // main.js liefert logic-X; Welt ist gespiegelt (siehe LX)
     if (type === 'coin') { burst(x, y, z, FX_COLS.coin, 10, 2.4, 3, 0.9, 0.45); }
-    else if (type === 'crash') burst(x, y, z, FX_COLS.crash, 22, 4.6, 12, 1.4, 0.8);
+    else if (type === 'crash') {
+      lastCrashLX = -x; lastCrashZ = z; // Fallback fuer die Absturz-Lage (falls run.crashLane/crashZ fehlen)
+      const i = obsNear(x, z);
+      burst(x, y, z, (i >= 0 && FX_CRASH[VLIST[lastObsV[i]]]) || FX_COLS.crash, 22, 4.6, 12, 1.4, 0.8);
+    }
     else if (type === 'shield') {
       burst(x, y, z, FX_COLS.shield, 18, 4.0, 4, 1.1, 0.6);
-      const k = kind !== undefined && OBS_T[kind] !== undefined ? OBS_T[kind] : obsTypeNear(x, z);
-      debris(k, x, z, lastSpeed);
+      const i = obsNear(x, z);
+      let v = VTYPE[variant] ? variant : (i >= 0 ? VLIST[lastObsV[i]] : '');
+      if (CLASSIC[kind] && VTYPE[v] !== kind) v = CLASSIC[kind];
+      if (ANIMAL[v]) startTumble(v, x, z);
+      else debris(OBS_T[kind] !== undefined ? OBS_T[kind] : v ? OBS_T[VTYPE[v]] : (i >= 0 ? lastObsT[i] : 2), x, z, lastSpeed);
       ringT = RING_T; ringX = x; ringY = Math.max(0.9, Math.min(1.6, y || 1.2)); ringDz = 0.6;
       popT = POP_T;
     }

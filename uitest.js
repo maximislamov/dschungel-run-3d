@@ -123,8 +123,11 @@ function swipe(F, dx, dy) {
   step(F, 0.06);
 }
 const clickBtn = async (F, sel) => { const b = F.q(sel); if (!b) return false; b.click(); await flush(); return true; };
-// Echter Absturz (Kollision in logic.js): Bahn leeren, Figur ruhig am Boden, Hindernis des Typs 3 m voraus in der eigenen Spur
-function crashInto(F, type) {
+// Hindernis-Varianten (logic.js obstacleVariant): Testhindernisse bekommen sie fest, sonst wuerfelt der Seed ab 60 m Tiere
+const CLASSIC = { low: 'log', high: 'gate', block: 'totem' };
+// Echter Absturz (Kollision in logic.js): Bahn leeren, Figur ruhig am Boden, Hindernis des Typs 3 m voraus in der eigenen Spur.
+// F.deathSec = Dauer der Absturz-Sequenz (run.dead -> Game Over) in Spielzeit
+function crashInto(F, type, variant = CLASSIC[type]) {
   const r = F.g.run;
   if (!r) return false;
   r.invuln = 99; r.obstacles.length = 0;
@@ -132,21 +135,24 @@ function crashInto(F, type) {
   r.obstacles.length = 0;
   r.pickups.length = 0; // kein Schild-Power-up unterwegs
   r.invuln = 0; r.power.schild = 0;
-  r.obstacles.push({ type, lane: r.targetLane, z: r.distance + 3, hit: false, dead: false });
-  const over = gameUntil(F, () => r.dead, 3, 0.02) && gameUntil(F, () => F.g.mode === 'over', 4);
+  r.obstacles.push({ type, variant, lane: r.targetLane, z: r.distance + 3, hit: false, dead: false });
+  let n = 0;
+  const over = gameUntil(F, () => r.dead, 3, 0.02) && gameUntil(F, () => (n++, F.g.mode === 'over'), 4, 0.02);
+  F.deathSec = n * 0.02;
   finishCss(F);
-  return !!over && r.crashKind === type;
+  return !!over && r.crashKind === type && (!('crashVariant' in r) || r.crashVariant === variant);
 }
-// Erste-Lauf-Hinweis: Hindernis des Typs 8 m voraus in die eigene Spur, ein Frame -> Hinweis sichtbar?
-function hintFor(F, type) {
+// Erste-Lauf-Hinweis: Hindernis des Typs 8 m voraus in die eigene Spur, ein Frame -> Hinweis sichtbar? (Text in F.hintText)
+function hintFor(F, type, variant = CLASSIC[type]) {
   const r = F.g.run;
   if (!r || F.g.mode !== 'run') return false;
   r.invuln = 99;
   r.obstacles.length = 0;
-  r.obstacles.push({ type, lane: Math.round(r.targetLane), z: r.distance + 8, hit: false, dead: false });
+  r.obstacles.push({ type, variant, lane: Math.round(r.targetLane), z: r.distance + 8, hit: false, dead: false });
   F.g.tick(0.02);
   const hb = F.$('hintBox');
   const shown = !!hb && visible(hb) && hb.classList.contains('t-' + type);
+  F.hintText = hb ? norm(hb.textContent) : '';
   r.obstacles.length = 0;
   F.g.tick(0.02); // ohne Hindernis verschwindet der Hinweis wieder
   return shown;
@@ -224,7 +230,7 @@ async function testRun() {
 async function crashOnce(F) {
   const { g } = F;
   // BLOCK direkt vor die Figur setzen -> Kollision garantiert
-  g.run.obstacles.push({ type: 'block', lane: 1, z: g.run.distance + 0.8, hit: false, dead: false });
+  g.run.obstacles.push({ type: 'block', variant: 'totem', lane: 1, z: g.run.distance + 0.8, hit: false, dead: false });
   const dead = gameUntil(F, () => g.run.dead, 6);
   ok(!!dead, 'Absturz: run.dead gesetzt');
   const over = gameUntil(F, () => g.mode === 'over', 4);
@@ -564,12 +570,12 @@ async function testLayout(w, h) {
   }
   const pb = F.$('pauseBtn');
   ok(pb && big(pb), `${T}: Pause-Knopf ≥40px`);
-  // Lauf-HUD im Vollausbau: Rekord-Marke, drei Power-ups, Hinweis (erster Lauf), längster Hinweistext (BLOCK)
+  // Lauf-HUD im Vollausbau: Rekord-Marke, drei Power-ups, Hinweis (erster Lauf), längster Hinweistext ("Nashorn: Zur Seite wischen!")
   g.profile.highscore = 99999;
   Object.assign(g.run.power, { magnet: 6, schild: 9, double: 3 });
   g.run.invuln = 99;
   g.run.obstacles.length = 0;
-  g.run.obstacles.push({ type: 'block', lane: Math.round(g.run.targetLane), z: g.run.distance + 10, hit: false, dead: false });
+  g.run.obstacles.push({ type: 'block', variant: 'rhino', lane: Math.round(g.run.targetLane), z: g.run.distance + 10, hit: false, dead: false });
   step(F, 0.1);
   finishCss(F);
   const chips = F.qa('.puchip');
@@ -586,10 +592,20 @@ async function testLayout(w, h) {
   ok(crashInto(F, 'low'), `${T}: Game Over nach Absturz`);
   layoutGroup(`${T} Game Over`, [['Titel', F.$('overTitle')], ['Rekord', F.$('overRecord')], ...F.qa('.over-stats .ostat').map((el, i) => ['Wert' + (i + 1), el]),
     ['Weiterlaufen', F.$('reviveBtn')], ['Guthaben', F.$('reviveNote')], ['Tipp', F.$('overTip')], ['Nochmal', F.$('retryBtn')], ['Shop', F.$('overShopBtn')], ['Menü', F.$('overMenuBtn')]], w, h);
-  // Menü
+  // Game Over im Modus Brutal mit dem längsten Titel (Adler: "Weggeschleppt!") und Tier-Tipp
+  await clickBtn(F, '#retryBtn');
+  g.setBrutal(true);
+  ok(crashInto(F, 'high', 'eagle'), `${T}: Game Over (Brutal, Adler)`);
+  layoutGroup(`${T} Game Over Brutal`, [['Titel', F.$('overTitle')], ...F.qa('.over-stats .ostat').map((el, i) => ['Wert' + (i + 1), el]),
+    ['Weiterlaufen', F.$('reviveBtn')], ['Guthaben', F.$('reviveNote')], ['Tipp', F.$('overTip')], ['Nochmal', F.$('retryBtn')], ['Shop', F.$('overShopBtn')], ['Menü', F.$('overMenuBtn')]], w, h);
+  g.setBrutal(false);
+  // Menü (mit Modus-Schalter Normal/Brutal)
   g.quit(); step(F, 0.1); finishCss(F);
+  const mc = modeCtl(F);
   layoutGroup(`${T} Menü`, [['Titel', F.q('.game-title')], ...F.qa('.menu-stats .stat-pill').map((el, i) => ['Wert' + (i + 1), el]),
+    ...(mc ? (mc.toggle ? [['Modus', mc.toggle]] : [['Normal', mc.normal], ['Brutal', mc.brutal]]) : []),
     ['LOS!', F.$('playBtn')], ['Shop', F.$('shopBtn')], ['Ton', F.$('soundBtn')], ...F.qa('#worldRow [data-world]').map(b => ['Welt ' + b.dataset.world, b])], w, h);
+  ok(!!mc && (mc.toggle ? big(mc.toggle) : big(mc.normal) && big(mc.brutal)), `${T}: Modus-Knöpfe ≥40px` + (mc && mc.normal ? ` (${Math.round(rect(mc.normal).width)}×${Math.round(rect(mc.normal).height)})` : ''));
   ok(F.errs.length === 0, `${T}: keine Konsolenfehler ` + F.errs.slice(0, 2).join(' | '));
   close(F);
 }
@@ -658,27 +674,38 @@ async function testControls() {
   P('pointerdown', 0, 0); P('pointermove', thr * 0.5, -thr * 1.6); P('pointerup', thr * 0.5, -thr * 1.6);
   ok(g.run.targetLane === 1 && g.run.jumping, 'Steuerung: steil-diagonal = Sprung, keine Spur');
 
-  // Zweites Wischen im selben Touch, Weiterziehen in gleicher Richtung triggert nicht erneut
+  // Ein Touch = eine Aktion: nach dem Ausloesen wird der Rest desselben Wischs ignoriert
   settle(2);
   P('pointerdown', 0, 0); P('pointermove', -thr * 1.5, 0);
-  ok(g.run.targetLane === 1, 'Steuerung: 1. Wisch im Touch (links)');
-  await sleep(40);
+  ok(g.run.targetLane === 1, 'Steuerung: Touch-Wisch links');
   P('pointermove', -thr * 3.5, 0);
-  ok(g.run.targetLane === 1, 'Steuerung: Weiterziehen in gleicher Richtung kein Doppeltrigger');
-  await sleep(80);
+  ok(g.run.targetLane === 1, 'Steuerung: Weiterziehen im selben Touch ohne Wirkung');
   P('pointermove', -thr * 3.5, -thr * 1.3);
-  ok(g.run.jumping && g.run.targetLane === 1, 'Steuerung: 2. Wisch im selben Touch (hoch) = Sprung');
+  ok(!g.run.jumping && g.run.targetLane === 1, 'Steuerung: ein Touch = eine Aktion (danach hoch ignoriert)');
   P('pointerup', -thr * 3.5, -thr * 1.3);
+  ok(!g.run.jumping && g.run.targetLane === 1, 'Steuerung: pointerup nach Aktion ohne Wirkung');
 
-  // Rückfedern in Gegenrichtung (< 1.6× Schwelle) ignoriert, deutliche Gegenbewegung zählt
+  // Der Fall vom Geraet: Hochwischen mit Seiten -> nur Sprung; Spurwechsel = neuer Touch
+  settle();
+  P('pointerdown', 0, 0); P('pointermove', 0, -thr * 1.5);
+  ok(g.run.jumping && g.run.targetLane === 1, 'Steuerung: Hochwischen = nur Sprung');
+  P('pointermove', thr * 2, -thr * 1.5);
+  ok(g.run.targetLane === 1, 'Steuerung: Drift nach rechts im selben Touch ignoriert');
+  P('pointermove', -thr * 2, -thr * 1.5);
+  ok(g.run.targetLane === 1, 'Steuerung: Drift nach links im selben Touch ignoriert');
+  P('pointerup', -thr * 2, -thr * 1.5);
+  P('pointerdown', 0, 0); P('pointermove', -thr * 1.5, 0); P('pointerup', -thr * 1.5, 0);
+  ok(g.run.targetLane === 0 && g.run.jumping, 'Steuerung: neuer Touch wechselt die Spur (in der Luft)');
+
+  // Gegenbewegung im selben Touch wird ignoriert; neuer Touch = neue Aktion
   settle();
   P('pointerdown', 0, 0); P('pointermove', thr * 1.5, 0);
-  await sleep(120);
-  P('pointermove', thr * 0.6, 0);
-  ok(g.run.targetLane === 2, 'Steuerung: kleines Rückfedern löst keinen Gegenwechsel aus');
+  ok(g.run.targetLane === 2, 'Steuerung: Touch-Wisch rechts');
   P('pointermove', -thr * 0.3, 0);
-  ok(g.run.targetLane === 1, 'Steuerung: deutliche Gegenbewegung im selben Touch zählt');
+  ok(g.run.targetLane === 2, 'Steuerung: Gegenbewegung im selben Touch ignoriert');
   P('pointerup', -thr * 0.3, 0);
+  P('pointerdown', 0, 0); P('pointermove', -thr * 1.5, 0); P('pointerup', -thr * 1.5, 0);
+  ok(g.run.targetLane === 1, 'Steuerung: neuer Touch (links)');
 
   // Spurwechsel während laufendem Wechsel wird angenommen (2 Spuren)
   settle(2);
@@ -688,6 +715,13 @@ async function testControls() {
   const midLane = g.run.lane;
   P('pointerdown', 0, 0); P('pointermove', -thr * 1.5, 0); P('pointerup', -thr * 1.5, 0);
   ok(midLane > 1 && midLane < 2 && g.run.targetLane === 0, 'Steuerung: Wechsel während Wechsel (lane ' + midLane.toFixed(2) + ' -> Ziel ' + g.run.targetLane + ')');
+
+  // Zwei schnelle, getrennte Wische (Finger abgehoben, neue Pointer-ID) = zwei Aktionen
+  settle(0);
+  for (const id of [21, 22]) {
+    P('pointerdown', 0, 0, id); P('pointermove', thr * 1.5, 0, id); P('pointerup', thr * 1.5, 0, id);
+  }
+  ok(g.run.targetLane === 2, 'Steuerung: zwei schnelle getrennte Wischer mit neuer Pointer-ID wechseln zwei Spuren');
 
   // Eingabepuffer: Sprung kurz vor der Landung wird nachgeholt
   settle();
@@ -827,7 +861,7 @@ async function testLifecycle() {
   // Hit-Stop beim Absturz
   g.run.invuln = 0;
   g.run.power.schild = 0;
-  g.run.obstacles.push({ type: 'block', lane: 1, z: g.run.distance + 0.6, hit: false, dead: false });
+  g.run.obstacles.push({ type: 'block', variant: 'totem', lane: 1, z: g.run.distance + 0.6, hit: false, dead: false });
   g.run.targetLane = 1; g.run.lane = 1;
   gameUntil(F, () => g.run.dead, 2, 0.02);
   ok(g.run.dead && g.hitStop > 0, 'Juice: Hit-Stop nach Absturz (' + g.hitStop.toFixed(3) + ' s)');
@@ -867,6 +901,14 @@ async function testAudio() {
     a.swish(-1); a.land(true);
   } catch (e) { threw = e; }
   ok(!threw && a.errors === 0, 'Audio: alle SFX synthetisierbar ' + (threw ? threw.message : 'Fehler ' + a.errors));
+  // Tiere: Absturz je Variante in Normal und Brutal, Anflug-Warnung, Tier-Rufe
+  threw = null;
+  try {
+    for (const v of ['log', 'croc', 'gate', 'plane', 'eagle', 'totem', 'rhino', null]) { a.crash(v, false); a.crash(v, true); }
+    a.approach('plane', -0.45); a.approach('eagle', 0.45); a.approach('gate');
+    for (const v of ['croc', 'rhino', 'eagle', 'plane', 'totem', 'log']) a.animal(v, 0.05);
+  } catch (e) { threw = e; }
+  ok(!threw && a.errors === 0, 'Audio: Tier-Klänge (Absturz Normal/Brutal je Variante, Anflug, Rufe) synthetisierbar ' + (threw ? threw.message : 'Fehler ' + a.errors));
   for (let i = 0; i < 5; i++) a.coin();
   ok(a.coinStep === 4, 'Audio: Münz-Ton steigt bei schneller Folge (Stufe ' + a.coinStep + ')');
   await sleep(500);
@@ -878,7 +920,7 @@ async function testAudio() {
   step(F, 0.2);
   ok(g.profile.sound === false && !a.ambienceOn && a.ambLevel === 0, 'Audio: Stumm stoppt Ambience');
   threw = null;
-  try { a.coin(); a.crash(); } catch (e) { threw = e; }
+  try { a.coin(); a.crash(); a.crash('croc', true); a.approach('plane'); } catch (e) { threw = e; }
   ok(!threw, 'Audio: SFX im Stumm-Modus still und fehlerfrei');
   setHidden(F, true); setHidden(F, false);
   ok(F.errs.length === 0, 'Audio: keine Konsolenfehler ' + F.errs.slice(0, 3).join(' | '));
@@ -889,6 +931,183 @@ async function testAudio() {
   localStorage.removeItem(key);
 }
 
+// ---------- Tiere + Modus Normal/Brutal ----------
+// Brutal-Titel je Tier (Normal: immer "Autsch!"); Tipp/Hinweis nennt das Hindernis
+const BRUTAL_TITLE = { croc: 'Gefressen!', plane: 'Erwischt!', eagle: 'Weggeschleppt!', rhino: 'Aufgespießt!', totem: 'Verschlungen!' };
+const NAME_RE = { log: /Baumst[aä]mm/, croc: /Krokodil/, gate: /Tor/, plane: /Flugzeug/, eagle: /Adler/, totem: /Totem/, rhino: /Nash[oö]rn/ };
+// Menü-Schalter "Modus: Normal | Brutal" (hud.js): zwei Knöpfe (data-brutal="0|1", data-mode oder Text) oder ein Umschalter
+function modeCtl(F) {
+  const find = root => {
+    if (!root) return null;
+    const els = [...root.querySelectorAll('button, [role="button"], [role="radio"], [role="switch"], input[type="checkbox"]')];
+    const label = el => norm([el.textContent, el.getAttribute('aria-label'), el.title].filter(Boolean).join(' '));
+    const is = (el, on) => el.dataset.brutal === (on ? '1' : '0') || el.dataset.brutal === String(on) || el.dataset.mode === (on ? 'brutal' : 'normal') || (on ? /^brutal$/i : /^normal$/i).test(label(el));
+    const normal = els.find(el => is(el, false)), brutal = els.find(el => is(el, true));
+    if (normal && brutal) return { normal, brutal, set: on => (on ? brutal : normal).click() };
+    const toggle = els.find(el => 'brutal' in el.dataset || /brutal/i.test(label(el) + ' ' + el.id));
+    return toggle ? { toggle, set: on => { if (!!F.g.profile.brutal !== on) toggle.click(); } } : null;
+  };
+  return find(F.$('menuScr')) || find(F.doc.body);
+}
+const pressed = el => !!el && (el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-checked') === 'true' || el.checked === true || /(^|\s)(on|sel|selected|active|cur|current)(\s|$)/.test(el.className));
+async function testBrutal() {
+  const key = MY + '_brutal';
+  localStorage.removeItem(key);
+  const saved = () => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } };
+  // a) Menü-Schalter: Standard Normal, Brutal wählen, gespeichert, nach Neustart aktiv, zurück auf Normal
+  let F = await open('index.html?seed=7&key=' + key);
+  let g = F.g;
+  ok(!!g && g.profile.brutal === false && g.brutal === false, 'Modus: Standard ist Normal (profile.brutal false)');
+  if (!g) return;
+  let view = null;
+  const spyView = G => { const up = G.world.update; G.world.update = (dt, v) => { view = v; return up.call(G.world, dt, v); }; };
+  spyView(g);
+  let mc = modeCtl(F);
+  ok(!!mc, 'Modus: Menü-Schalter Normal/Brutal vorhanden' + (mc ? (mc.toggle ? ' (Umschalter)' : ' (2 Knöpfe)') : ' – fehlt (hud.js)'));
+  if (mc && mc.normal) ok(pressed(mc.normal) && !pressed(mc.brutal), 'Modus: Normal ist im Menü markiert');
+  if (mc) mc.set(true);
+  else g.setBrutal(true); // ohne Schalter wenigstens die Verdrahtung in main.js prüfen
+  await flush(); step(F, 0.05);
+  ok(g.profile.brutal === true && g.brutal === true, 'Modus: ' + (mc ? 'Klick auf Brutal' : 'setBrutal(true)') + ' setzt profile.brutal und __game.brutal');
+  ok(!!view && view.brutal === true, 'Modus: Welt bekommt view.brutal = true');
+  ok(saved() && saved().brutal === true, 'Modus: Brutal gespeichert');
+  mc = modeCtl(F);
+  if (mc && mc.brutal) ok(pressed(mc.brutal) && !pressed(mc.normal), 'Modus: Brutal ist im Menü markiert');
+  ok(F.errs.length === 0, 'Modus: keine Konsolenfehler ' + F.errs.slice(0, 3).join(' | '));
+  close(F);
+  F = await open('index.html?seed=7&key=' + key);
+  g = F.g;
+  if (g) {
+    ok(g.profile.brutal === true && g.brutal === true, 'Modus: Brutal bleibt nach Neustart (gleicher ?key)');
+    mc = modeCtl(F);
+    if (mc && mc.brutal) ok(pressed(mc.brutal), 'Modus: Menü zeigt nach Neustart Brutal');
+    view = null; spyView(g);
+    if (mc) { mc.set(false); await flush(); }
+    else g.setBrutal(false);
+    step(F, 0.05);
+    ok(g.profile.brutal === false && g.brutal === false && !!view && view.brutal === false && saved() && saved().brutal === false, 'Modus: zurück auf Normal (Profil, Welt, gespeichert)');
+  }
+  close(F);
+  localStorage.removeItem(key);
+  F = await open('index.html?nosave=1&brutal=1');
+  ok(!!F.g && F.g.brutal === true, 'Modus: ?brutal=1 erzwingt Brutal (Test/Screenshot)');
+  close(F);
+
+  // b) Absturz je Tier: Titel, Tipp, Blut-Overlay nur in Brutal, Dauer der Absturz-Sequenz
+  F = await open('index.html?nosave=1&autostart=1&seed=5&coins=1000');
+  g = F.g;
+  ok(!!g && g.mode === 'run', 'Tiere: Lauf aktiv');
+  if (!g) return;
+  let st = null, splats = 0;
+  const show = g.hud.showGameOver;
+  g.hud.showGameOver = s => { st = s; return show(s); };
+  const bs = g.hud.bloodSplat;
+  ok(typeof bs === 'function', 'Blut: hud.bloodSplat() vorhanden (hud.js)');
+  g.hud.bloodSplat = (...a) => { splats++; return typeof bs === 'function' ? bs.apply(g.hud, a) : undefined; };
+  view = null; spyView(g);
+  const title = () => norm(F.$('overTitle').textContent);
+  const tip = () => { const t = F.$('overTip'); return t && visible(t) ? norm(t.textContent) : ''; };
+  for (const brutal of [false, true]) {
+    g.setBrutal(brutal);
+    const M = brutal ? 'Brutal' : 'Normal', want = brutal ? 1.9 : 0.85;
+    for (const [type, v] of [['low', 'croc'], ['high', 'plane'], ['high', 'eagle'], ['block', 'rhino'], ['block', 'totem'], ['low', 'log'], ['high', 'gate']]) {
+      st = null; splats = 0;
+      const crashed = crashInto(F, type, v);
+      ok(crashed && !!st && st.crashKind === type && st.crashVariant === v && st.brutal === brutal, `${M} ${v}: Absturz, showGameOver bekommt crashKind/crashVariant/brutal (${st && [st.crashKind, st.crashVariant, st.brutal].join('/')})`);
+      const tt = (brutal && BRUTAL_TITLE[v]) || 'Autsch!';
+      ok(title() === tt, `${M} ${v}: Titel "${tt}" (${title()})`);
+      ok(NAME_RE[v].test(tip()), `${M} ${v}: Tipp nennt das Hindernis (${tip()})`);
+      ok(brutal ? splats === 1 : splats === 0, `${M} ${v}: Blut-Overlay ${brutal ? 'einmal' : 'nie'} (${splats}× bloodSplat)`);
+      ok(Math.abs(F.deathSec - want) < 0.1 && !!view && view.brutal === brutal && view.deadT >= want - 0.05, `${M} ${v}: Absturz-Sequenz ~${want} s bis Game Over (${F.deathSec.toFixed(2)} s, view.deadT ${view && view.deadT.toFixed(2)})`);
+      await clickBtn(F, '#retryBtn');
+    }
+  }
+  // Blut-Overlay passt zum ersten 3D-Treffer: Totem schnappt erst bei ~0.6 s zu
+  {
+    const r = g.run, fx = F.$('bloodFx');
+    r.obstacles.length = 0; r.pickups.length = 0;
+    r.obstacles.push({ type: 'block', variant: 'totem', lane: r.targetLane, z: r.distance + 3, hit: false, dead: false });
+    gameUntil(F, () => r.dead, 2, 0.02);
+    step(F, 0.35, 0.02);
+    ok(r.crashVariant === 'totem' && !fx.childElementCount, 'Totem: kein Blut vor dem Zuschnappen');
+    step(F, 0.35, 0.02);
+    ok(fx.classList.contains('on') && fx.querySelector('.spl'), 'Totem: Spritzer beim Zuschnappen');
+    gameUntil(F, () => g.mode === 'over', 2);
+    ok(!fx.childElementCount && !fx.classList.contains('on'), 'Game Over entfernt den Effekt');
+    await clickBtn(F, '#retryBtn');
+  }
+  // Während der (langen) Absturz-Sequenz: Pause-Knopf ohne Wirkung; Hintergrund schließt sofort ab und bucht den Lauf
+  {
+    const r = g.run;
+    r.invuln = 99; r.obstacles.length = 0;
+    gameUntil(F, () => !r.jumping && r.slide <= 0 && r.lane === r.targetLane, 3, 0.02);
+    r.obstacles.length = 0; r.pickups.length = 0; r.invuln = 0; r.power.schild = 0;
+    r.obstacles.push({ type: 'low', variant: 'croc', lane: r.targetLane, z: r.distance + 3, hit: false, dead: false });
+    gameUntil(F, () => r.dead, 3, 0.02);
+    step(F, 0.4, 0.02);
+    await clickBtn(F, '#pauseBtn');
+    ok(r.dead && g.mode === 'run' && !F.$('pauseScr').classList.contains('on'), 'Absturz-Sequenz: Pause-Knopf ohne Wirkung');
+    r.coins += 25;
+    const due = r.coins - (r.banked || 0), c0 = g.profile.coins;
+    setHidden(F, true);
+    ok(g.mode === 'over' && g.profile.coins === c0 + due, `Absturz-Sequenz: Hintergrund -> sofort Game Over, Lauf gebucht (+${g.profile.coins - c0} von ${due})`);
+    setHidden(F, false);
+    finishCss(F);
+    await clickBtn(F, '#retryBtn');
+  }
+  // Revive löscht die Variante; nach Brutal-Absturz weiter wie gewohnt
+  ok(crashInto(F, 'high', 'eagle') && g.run.crashVariant === 'eagle', 'Tiere: Absturz am Adler (Brutal)');
+  await clickBtn(F, '#reviveBtn');
+  ok(g.mode === 'run' && !g.run.dead && g.run.crashVariant == null, 'Tiere: Revive löscht crashVariant');
+  g.setBrutal(false);
+  // c) Anflug-Warnung: Flugzeug/Adler ~25 m voraus je einmal, klassisches Tor still
+  const cueAt = (variant, lane) => {
+    const r = g.run;
+    r.invuln = 99; r.obstacles.length = 0;
+    const o = { type: 'high', variant, lane, z: r.distance + 40, hit: false, dead: false };
+    r.obstacles.push(o);
+    const c0 = g.approachCues.length;
+    let dAt = null;
+    gameUntil(F, () => { if (dAt == null && g.approachCues.length > c0) dAt = o.z - g.run.distance; return g.run.distance > o.z + 1; }, 6, 0.02);
+    return { dAt, n: g.approachCues.length - c0, last: g.approachCues.slice(-1)[0] };
+  };
+  step(F, 0.6);
+  let c = cueAt('plane', 0);
+  ok(c.n === 1 && c.last === 'plane' && c.dAt <= 25.01 && c.dAt > 20, `Anflug: Flugzeug ~25 m voraus genau einmal angekündigt (${c.n}×, ${c.dAt != null ? c.dAt.toFixed(1) : '-'} m)`);
+  step(F, 0.6);
+  c = cueAt('eagle', 2);
+  ok(c.n === 1 && c.last === 'eagle', `Anflug: Adler-Schrei genau einmal (${c.n}× ${c.last})`);
+  step(F, 0.6);
+  c = cueAt('gate', 1);
+  ok(c.n === 0, `Anflug: Tor ohne Warnung (${c.n}×)`);
+  // Schild zerbricht ein Tier: Effekt bekommt Art + Variante
+  let fxArgs = null;
+  const fx = g.world.fx;
+  g.world.fx = (...a) => { if (a[0] === 'shield') fxArgs = a; return fx.apply(g.world, a); };
+  const r = g.run;
+  r.invuln = 99; r.obstacles.length = 0;
+  gameUntil(F, () => !r.jumping && r.slide <= 0 && r.lane === r.targetLane, 3, 0.02);
+  r.obstacles.length = 0; r.invuln = 0; r.power.schild = 5;
+  r.obstacles.push({ type: 'low', variant: 'croc', lane: r.targetLane, z: r.distance + 3, hit: false, dead: false });
+  gameUntil(F, () => !!fxArgs, 2, 0.02);
+  ok(!!fxArgs && fxArgs[4] === 'low' && fxArgs[5] === 'croc' && !r.dead, `Schild: Bruch-Effekt bekommt Art + Variante (${fxArgs ? fxArgs.slice(4).join('/') : 'kein fx'})`);
+  ok(F.errs.length === 0, 'Tiere: keine Konsolenfehler ' + F.errs.slice(0, 3).join(' | '));
+  close(F);
+
+  // d) Erste-Lauf-Hinweise nennen das Tier
+  F = await open('index.html?nosave=1&autostart=1&seed=11');
+  g = F.g;
+  if (g) {
+    ok(hintFor(F, 'low', 'croc') && NAME_RE.croc.test(F.hintText) && /Hoch wischen/i.test(F.hintText), `Hinweis: Krokodil – hoch wischen (${F.hintText})`);
+    ok(hintFor(F, 'high', 'plane') && NAME_RE.plane.test(F.hintText) && /Runter wischen/i.test(F.hintText), `Hinweis: Flugzeug – runter wischen (${F.hintText})`);
+    ok(hintFor(F, 'high', 'eagle') && NAME_RE.eagle.test(F.hintText), `Hinweis: Adler (${F.hintText})`);
+    ok(hintFor(F, 'block', 'rhino') && NAME_RE.rhino.test(F.hintText) && /Seite/i.test(F.hintText), `Hinweis: Nashorn – zur Seite wischen (${F.hintText})`);
+    ok(hintFor(F, 'low') && NAME_RE.log.test(F.hintText), `Hinweis: Baumstamm bleibt (${F.hintText})`);
+    ok(F.errs.length === 0, 'Hinweise Tiere: keine Konsolenfehler ' + F.errs.slice(0, 3).join(' | '));
+  }
+  close(F);
+}
+
 // ---------- Ablauf ----------
 const ONLY = new URLSearchParams(location.search).get('only');
 const tests = [
@@ -897,7 +1116,7 @@ const tests = [
   ['Layout 390×844', () => testLayout(390, 844)], ['Layout 844×390', () => testLayout(844, 390)],
   ['Layout 375×667', () => testLayout(375, 667)], ['Layout 667×375', () => testLayout(667, 375)],
   ['Layout 820×1180', () => testLayout(820, 1180)], ['Layout 1180×820', () => testLayout(1180, 820)],
-  ['Welten', testWorlds], ['Steuerung', testControls], ['Lebenszyklus', testLifecycle], ['Audio', testAudio]
+  ['Welten', testWorlds], ['Steuerung', testControls], ['Lebenszyklus', testLifecycle], ['Audio', testAudio], ['Tiere/Brutal', testBrutal]
 ].filter(t => !ONLY || t[0].toLowerCase().includes(ONLY.toLowerCase()));
 for (const [n, t] of tests) {
   section = n; render();

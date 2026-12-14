@@ -35,6 +35,11 @@ export const HITBOX = {
   high: { halfZ: 0.2, laneTol: 0.38 },
   block: { halfZ: 0.3, laneTol: 0.3 }
 };
+// Tier-Varianten der drei Arten: gleiche Regeln und Hitboxen, nur anderes Aussehen und anderer Absturz.
+// Die erste Variante je Art ist die klassische (LOW Baumstamm, HIGH Tor, BLOCK Totem), s. obstacleVariant().
+export const OBSTACLE_VARIANTS = { low: ['log', 'croc'], high: ['gate', 'plane', 'eagle'], block: ['totem', 'rhino'] };
+export const VARIANT_NAMES = { log: 'Baumstamm', croc: 'Krokodil', gate: 'Tor', plane: 'Flugzeug', eagle: 'Adler', totem: 'Totem', rhino: 'Nashorn' };
+export const ANIMAL_START = 60;         // Meter: davor nur klassische Hindernisse
 export const BOUNCE_TIME = 0.4;         // Spurwechsel auf BLOCK, der näher als diese Zeit ist -> Abprallen
 export const HIT_Z = 0.45;              // (alt) Kollisionsabstand vor Hindernis-Mitte, nur noch als Referenz
 export const COIN_COLLECT = 0.62;
@@ -99,7 +104,8 @@ export function createProfile() {
     upgrades: { magnet: 0, schild: 0, double: 0 },
     world: 'dschungel',
     sound: true,
-    tutorialDone: false
+    tutorialDone: false,
+    brutal: false       // Modus: false = Normal (nur umfallen), true = Brutal (Angriffe mit Blut)
   };
 }
 
@@ -119,7 +125,8 @@ export function serialize(p) {
     upgrades: { magnet: p.upgrades.magnet, schild: p.upgrades.schild, double: p.upgrades.double },
     world: p.world,
     sound: !!p.sound,
-    tutorialDone: !!p.tutorialDone
+    tutorialDone: !!p.tutorialDone,
+    brutal: !!p.brutal
   });
 }
 
@@ -144,6 +151,7 @@ export function deserialize(raw) {
   p.world = p.ownedWorlds.includes(world) ? world : 'dschungel';
   p.sound = own(d, 'sound') !== false;
   p.tutorialDone = own(d, 'tutorialDone') === true;
+  p.brutal = own(d, 'brutal') === true; // alte Staende ohne Feld -> Normal
   return p;
 }
 
@@ -282,6 +290,9 @@ export function createRun(profile, opts = {}) {
     banked: 0,          // davon schon dem Profil gutgeschrieben (bankRun bucht nur die Differenz)
     dead: false,
     crashKind: null,
+    crashVariant: null, // beim Absturz: Variante ('croc', 'rhino', ...), Spur und z des Hindernisses
+    crashLane: null,
+    crashZ: null,
     obstacles: [],
     pickups: [],
     genZ: 0,
@@ -712,8 +723,8 @@ export function clearAhead(run, meters) {
     if (coinBlocked(run, c.lane, c.z, COIN_Y)) run.pickups.splice(i, 1);
     else c.y = COIN_Y;
   }
-  if (!run.dead && run.crashKind) {
-    run.crashKind = null;
+  if (!run.dead && (run.crashKind || run.crashVariant)) {
+    run.crashKind = run.crashVariant = run.crashLane = run.crashZ = null;
     run.jumpBuf = 0; // kurz vor dem Absturz vorgemerkter Sprung löst nach dem Revive nicht mehr aus
   }
 }
@@ -731,6 +742,38 @@ export function reviveRun(p, run) {
   return cost;
 }
 
+// ---------- Hindernis-Varianten (Tiere) ----------
+// Eigener 32-bit-Hash (MurmurHash3-Mischung) statt rnd(): liest und veraendert run.rngS nicht, der Kurs bleibt
+// also bitgleich, egal ob, wann und wie oft jemand die Variante abfragt.
+function hashMix(h, k) {
+  k = Math.imul(k, 0xcc9e2d51); k = (k << 15) | (k >>> 17); k = Math.imul(k, 0x1b873593);
+  h ^= k; h = (h << 13) | (h >>> 19);
+  return (Math.imul(h, 5) + 0xe6546b64) | 0;
+}
+function hashFinal(h) {
+  h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+const VARIANT_TYPES = ['low', 'high', 'block'];
+// Variante eines Hindernisses: deterministisch aus (Seed, z in cm, Spur, Art), gemerkt in o.variant.
+// Ein gueltiges o.variant (z. B. aus Testszenen) bleibt; vor ANIMAL_START immer klassisch, ohne run klassisch
+// (dann nicht gemerkt). Anteile ab ANIMAL_START: Krokodil 40 %, Flugzeug 25 % + Adler 25 %, Nashorn 40 %.
+export function obstacleVariant(run, o) {
+  if (!o) return null;
+  const ti = VARIANT_TYPES.indexOf(o.type);
+  if (ti < 0) return o.type;
+  const vs = OBSTACLE_VARIANTS[o.type];
+  if (vs.includes(o.variant)) return o.variant;
+  if (!run) return vs[0];
+  if (!(o.z >= ANIMAL_START)) return (o.variant = vs[0]);
+  let h = hashMix(0x4a523344, run.seed | 0);
+  h = hashMix(h, Math.round(o.z * 100));
+  h = hashMix(h, o.lane | 0);
+  const u = hashFinal(hashMix(h, ti) ^ 16) / 4294967296;
+  o.variant = ti === 0 ? (u < 0.4 ? 'croc' : 'log') : ti === 1 ? (u < 0.25 ? 'plane' : u < 0.5 ? 'eagle' : 'gate') : (u < 0.4 ? 'rhino' : 'totem');
+  return o.variant;
+}
+
 // ---------- Kollision ----------
 function crashOrShield(run, o, events) {
   if (run.invuln > 0) { o.hit = true; return; } // unverwundbar: Hindernis zieht vorbei
@@ -740,14 +783,17 @@ function crashOrShield(run, o, events) {
     run.shake = 0.45;
     o.dead = true; // Hindernis zerbricht
     o.hit = true;
-    events.push({ type: 'shield', lane: o.lane, z: o.z, kind: o.type });
+    events.push({ type: 'shield', lane: o.lane, z: o.z, kind: o.type, variant: obstacleVariant(run, o) });
     return;
   }
   o.hit = true;
   run.dead = true;
   run.crashKind = o.type;
+  run.crashVariant = obstacleVariant(run, o); // Tier/Variante, Spur und z fuer die Absturz-Szene (world.js, hud.js)
+  run.crashLane = o.lane;
+  run.crashZ = o.z;
   run.shake = 0.6;
-  events.push({ type: 'crash', lane: o.lane, z: o.z, kind: o.type });
+  events.push({ type: 'crash', lane: o.lane, z: o.z, kind: o.type, variant: run.crashVariant });
 }
 
 function resolveObstacle(run, o, events) {
@@ -766,7 +812,7 @@ function resolveObstacle(run, o, events) {
       run.shake = 0.35;
       run.bounced = true;
       o.hit = true;
-      events.push({ type: 'bounce', lane: o.lane, z: o.z });
+      events.push({ type: 'bounce', lane: o.lane, z: o.z, variant: obstacleVariant(run, o) });
       return;
     }
   }

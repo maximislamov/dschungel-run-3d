@@ -67,12 +67,12 @@ function testApi() {
   eq(L.REVIVE_BASE, 200, 'REVIVE_BASE');
   eq(L.REVIVE_MAX, 2, 'REVIVE_MAX');
   const p = L.createProfile();
-  ok(p.version === 1 && p.coins === 0 && p.highscore === 0 && p.skin === 'entdecker' && p.world === 'dschungel' && p.sound === true && p.tutorialDone === false, 'createProfile');
+  ok(p.version === 1 && p.coins === 0 && p.highscore === 0 && p.skin === 'entdecker' && p.world === 'dschungel' && p.sound === true && p.tutorialDone === false && p.brutal === false, 'createProfile');
   ok(p.owned.join() === 'entdecker' && p.ownedWorlds.join() === 'dschungel' && p.upgrades.magnet === 0, 'createProfile owned/upgrades');
   const fns = ['createProfile', 'serialize', 'deserialize', 'skinById', 'skinOwned', 'skinCost', 'equipSkin', 'buySkin',
     'upgradeLevel', 'upgradeCost', 'buyUpgrade', 'powerupDuration', 'worldById', 'worldOwned', 'worldCost', 'buyWorld', 'selectWorld',
     'reviveCost', 'canRevive', 'spendRevive', 'createRun', 'stepRun', 'runAction', 'speedAt', 'laneIndex', 'laneToX',
-    'clearAhead', 'runScore', 'bankRun', 'bankCoins', 'coinBlocked', 'clearDistance', 'reviveRun'];
+    'clearAhead', 'runScore', 'bankRun', 'bankCoins', 'coinBlocked', 'clearDistance', 'reviveRun', 'obstacleVariant'];
   const missing = fns.filter(f => typeof L[f] !== 'function');
   ok(missing.length === 0, 'alle API-Funktionen vorhanden ' + missing.join(','));
 }
@@ -404,12 +404,13 @@ function testSave() {
   const p = L.createProfile();
   p.coins = 12345; p.highscore = 999; p.skin = 'ninja'; p.owned.push('affe', 'ninja', 'frosch');
   p.upgrades = { magnet: 3, schild: 5, double: 1 };
-  p.world = 'abend'; p.ownedWorlds.push('abend'); p.sound = false; p.tutorialDone = true;
+  p.world = 'abend'; p.ownedWorlds.push('abend'); p.sound = false; p.tutorialDone = true; p.brutal = true;
   const raw = L.serialize(p);
   const q = L.deserialize(raw);
   ok(q && q.coins === 12345 && q.highscore === 999 && q.skin === 'ninja' && q.world === 'abend', 'Roundtrip Werte');
   ok(q.owned.slice().sort().join() === p.owned.slice().sort().join() && q.ownedWorlds.join() === p.ownedWorlds.join(), 'Roundtrip owned');
   ok(q.upgrades.magnet === 3 && q.upgrades.schild === 5 && q.upgrades.double === 1 && q.sound === false && q.tutorialDone === true, 'Roundtrip upgrades/sound/tutorial');
+  ok(q.brutal === true && JSON.parse(raw).brutal === true, 'Roundtrip Modus Brutal (brutal: true)');
   // Validierung
   ok(L.deserialize('{kaputt') === null, 'kaputter JSON -> null');
   ok(L.deserialize('{"version":99,"coins":5}') === null, 'falsche Version -> null');
@@ -429,7 +430,7 @@ function testSave() {
   ok(q3.owned[0] === 'entdecker' && q3.skin === 'affe', 'entdecker auto-equip, Skin bleibt');
   // fehlende Felder -> Defaults
   const min = L.deserialize('{"version":1}');
-  ok(min && min.coins === 0 && min.skin === 'entdecker' && min.world === 'dschungel' && min.sound === true, 'Minimal-Stand -> Defaults');
+  ok(min && min.coins === 0 && min.skin === 'entdecker' && min.world === 'dschungel' && min.sound === true && min.brutal === false, 'Minimal-Stand -> Defaults');
 }
 
 // ---------------------------------------------------------------- Generator: Kurs aufzeichnen
@@ -988,7 +989,7 @@ export function runAll(only) {
   out = []; passed = 0; failed = 0;
   const tests = [testApi, testLanes, testActions, testCollisions, testPowerups, testSpeed, testShop, testReviveScore, testSave,
     testTiming, testFairness, testRobust, testGenerator, testDifficulty, testCoins, testPowerPlacement, testBot, testEconomy, testReviveRun,
-    testBankRevive, testBankCoins, testReviveLifecycle, testReviveCourse, testSaveFields];
+    testBankRevive, testBankCoins, testReviveLifecycle, testReviveCourse, testSaveFields, testVariants];
   for (const t of tests) {
     if (only && !only.split(',').includes(t.name)) continue;
     try { t(); } catch (e) { failed++; out.push(`FAIL ${t.name} wirft: ${e && e.stack || e}`); }
@@ -1320,7 +1321,7 @@ function testSaveFields() {
     Array.isArray(q.owned) && q.owned[0] === 'entdecker' && q.owned.every(id => skinIds.includes(id)) && uniq(q.owned) && q.owned.includes(q.skin) &&
     Object.keys(q.upgrades).sort().join() === 'double,magnet,schild' && Object.values(q.upgrades).every(v => Number.isInteger(v) && v >= 0 && v <= L.POWERUP_MAX_LEVEL) &&
     Array.isArray(q.ownedWorlds) && q.ownedWorlds[0] === 'dschungel' && q.ownedWorlds.every(id => worldIds.includes(id)) && uniq(q.ownedWorlds) && q.ownedWorlds.includes(q.world) &&
-    typeof q.sound === 'boolean' && typeof q.tutorialDone === 'boolean';
+    typeof q.sound === 'boolean' && typeof q.tutorialDone === 'boolean' && typeof q.brutal === 'boolean';
   // Münzen / Highscore
   for (const f of ['coins', 'highscore']) {
     const cases = [[123, 123], [-5, 0], [1.7, 1], ['500', 0], [null, 0], [true, 0], [[], 0], [{}, 0], [2e9, 1e9]];
@@ -1349,6 +1350,15 @@ function testSaveFields() {
   const nf = L.deserialize(JSON.stringify(noFlags));
   ok(nf.sound === true && nf.tutorialDone === false, 'sound/tutorialDone fehlen -> an / nicht erledigt');
   ok(load({ tutorialDone: true }).tutorialDone === true && ['true', 1, {}].every(v => load({ tutorialDone: v }).tutorialDone === false), 'tutorialDone: nur true zählt');
+  // Modus Brutal: wie tutorialDone zaehlt nur true, fehlt (alter Stand) -> Normal
+  ok(L.createProfile().brutal === false && base.brutal === false, 'brutal: Standard Normal (false), wird mitgespeichert');
+  ok(load({ brutal: true }).brutal === true && load({ brutal: false }).brutal === false, 'brutal: true/false bleiben');
+  ok(['yes', 'true', 1, 0, {}, [], null].every(v => load({ brutal: v }).brutal === false), 'brutal: Unsinn (yes, 1, ...) -> Normal');
+  const noB = Object.assign({}, base); delete noB.brutal;
+  ok(L.deserialize(JSON.stringify(noB)).brutal === false, 'brutal fehlt -> Normal');
+  const old = L.deserialize('{"version":1,"coins":77,"highscore":12,"skin":"entdecker","owned":["entdecker"],"ownedWorlds":["dschungel"],"upgrades":{"magnet":1,"schild":0,"double":0},"world":"dschungel","sound":false,"tutorialDone":true}');
+  ok(!!old && old.brutal === false && old.coins === 77 && old.upgrades.magnet === 1 && old.sound === false && old.tutorialDone === true && JSON.parse(L.serialize(old)).brutal === false,
+    'alter Stand ohne brutal (SAVE_VERSION 1): lädt als Normal, Rest bleibt');
   // Version, fremde Felder, __proto__
   ok(['1', 2, 0, null].every(v => load({ version: v }) === null), 'falsche/fehlende Version -> null');
   ok(!('hack' in load({ hack: 1 })), 'fremde Felder werden nicht übernommen');
@@ -1361,12 +1371,12 @@ function testSaveFields() {
   const junk = [null, true, false, 0, -1, 1.5, 3, 7, 1e10, '', 'x', 'affe', 'abend', [], ['affe', 'tempel'], {}, { magnet: 4 }];
   for (let i = 0; i < 400; i++) {
     const d = { version: rnd() < 0.9 ? 1 : pickR([2, '1', null]) };
-    for (const k of ['coins', 'highscore', 'skin', 'owned', 'ownedWorlds', 'upgrades', 'world', 'sound', 'tutorialDone']) {
+    for (const k of ['coins', 'highscore', 'skin', 'owned', 'ownedWorlds', 'upgrades', 'world', 'sound', 'tutorialDone', 'brutal']) {
       const r0 = rnd();
       if (r0 < 0.15) continue; // Feld fehlt
       d[k] = r0 < 0.5 ? pickR(junk) : k === 'owned' ? skinIds.filter(() => rnd() < 0.5) : k === 'ownedWorlds' ? worldIds.filter(() => rnd() < 0.5)
         : k === 'skin' ? pickR(skinIds) : k === 'world' ? pickR(worldIds) : k === 'upgrades' ? { magnet: Math.floor(rnd() * 8) - 1, schild: rnd() * 6, double: pickR(junk) }
-        : k === 'sound' || k === 'tutorialDone' ? rnd() < 0.5 : Math.floor(rnd() * 1e6);
+        : k === 'sound' || k === 'tutorialDone' || k === 'brutal' ? rnd() < 0.5 : Math.floor(rnd() * 1e6);
     }
     const q = L.deserialize(JSON.stringify(d));
     if (q === null) { nulls++; if (d.version === 1) invalid++; continue; }
@@ -1376,4 +1386,220 @@ function testSaveFields() {
   }
   ok(invalid === 0, 'Zufalls-Stände: Ergebnis immer gültig (' + invalid + ' ungültig, ' + nulls + ' x null wegen Version)');
   ok(nonFix === 0, 'Speichern -> Laden ist ein Fixpunkt (' + nonFix + ')');
+}
+
+// ---------------------------------------------------------------- Tier-Varianten (Krokodil, Flugzeug, Adler, Nashorn)
+// Kurs unverwundbar abfahren und jedes erzeugte Hindernis genau einmal sammeln; query = Varianten sofort abfragen
+function courseObstacles(seed, meters, opts = {}) {
+  const run = L.createRun(L.createProfile(), { seed, speed: opts.speed, log: true });
+  run.invuln = 1e9;
+  const seen = new Set(), list = [];
+  let steps = 0;
+  while (run.distance < meters && steps++ < 400000) {
+    L.stepRun(run, opts.dt || 1 / 30);
+    for (const o of run.obstacles) {
+      if (!seen.has(o)) { seen.add(o); list.push(o); }
+      if (opts.query) L.obstacleVariant(run, o);
+    }
+  }
+  return { run, list };
+}
+const CLASSIC = { low: 'log', high: 'gate', block: 'totem' };
+const freshObs = (type, lane, z) => ({ type, lane, z, hit: false, dead: false });
+// erste Stelle ab `from`, an der die berechnete Variante `pred` erfuellt
+function findVariantZ(run, type, lane, pred, from) {
+  for (let z = from; z < from + 3000; z += 0.73) if (pred(L.obstacleVariant(run, freshObs(type, lane, z)))) return z;
+  return NaN;
+}
+
+function testVariants() {
+  // API
+  eq(JSON.stringify(L.OBSTACLE_VARIANTS), '{"low":["log","croc"],"high":["gate","plane","eagle"],"block":["totem","rhino"]}', 'OBSTACLE_VARIANTS');
+  eq(JSON.stringify(L.VARIANT_NAMES), JSON.stringify({ log: 'Baumstamm', croc: 'Krokodil', gate: 'Tor', plane: 'Flugzeug', eagle: 'Adler', totem: 'Totem', rhino: 'Nashorn' }), 'VARIANT_NAMES');
+  eq(L.ANIMAL_START, 60, 'ANIMAL_START');
+  ok(typeof L.obstacleVariant === 'function', 'obstacleVariant vorhanden');
+  const r5 = L.createRun(L.createProfile(), { seed: 5 });
+  const n0 = L.createRun(L.createProfile(), { seed: 1 });
+  ok(n0.crashKind === null && n0.crashVariant === null && n0.crashLane === null && n0.crashZ === null, 'neuer Lauf: crashKind/crashVariant/crashLane/crashZ null');
+  // Rueckfaelle: ohne run klassisch (nicht gemerkt), unbekannte Art -> Art, kein Hindernis -> null
+  const nr = freshObs('low', 1, 500);
+  ok(L.obstacleVariant(null, nr) === 'log' && nr.variant === undefined && L.obstacleVariant(undefined, freshObs('high', 0, 900)) === 'gate' &&
+    L.obstacleVariant(null, freshObs('block', 2, 900)) === 'totem', 'ohne run: klassische Variante, nicht gemerkt');
+  ok(['foo', '__proto__', 'constructor', 'toString'].every(t => L.obstacleVariant(r5, freshObs(t, 1, 500)) === t) && L.obstacleVariant(r5, null) === null,
+    'unbekannte Art -> Art zurück, null -> null');
+  // vor ANIMAL_START immer klassisch (viele Seeds, alle Spuren/Arten, Randwerte)
+  let early = 0, earlyBad = 0;
+  for (let seed = 1; seed <= 100; seed++) {
+    const r = L.createRun(L.createProfile(), { seed: seed * 7 });
+    for (const z of [0, 5, 17.3, 33.3, 41, 59.99, 59.999999, -3, NaN, undefined, null]) for (let lane = 0; lane < 3; lane++) for (const type of ['low', 'high', 'block']) {
+      early++;
+      if (L.obstacleVariant(r, freshObs(type, lane, z)) !== CLASSIC[type]) earlyBad++;
+    }
+    for (let z = 0; z < 60; z += 0.73) for (let lane = 0; lane < 3; lane++) for (const type of ['low', 'high', 'block']) {
+      early++;
+      if (L.obstacleVariant(r, freshObs(type, lane, z)) !== CLASSIC[type]) earlyBad++;
+    }
+  }
+  ok(earlyBad === 0, `vor 60 m immer klassisch (${early} Fälle, ${earlyBad} falsch)`);
+  let genEarly = 0, genEarlyBad = 0, earlyAnimals = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const C = courseObstacles(seed * 7919, 120);
+    for (const o of C.list) {
+      const v = L.obstacleVariant(C.run, o);
+      if (o.z < L.ANIMAL_START) { genEarly++; if (v !== CLASSIC[o.type]) genEarlyBad++; } else if (o.z < 300 && v !== CLASSIC[o.type]) earlyAnimals++;
+    }
+  }
+  ok(genEarly > 30 && genEarlyBad === 0, `erzeugte Kurse: alle ${genEarly} Hindernisse vor 60 m klassisch (${genEarlyBad} Tiere)`);
+  ok(earlyAnimals > 30, `ab 60 m kommen Tiere (${earlyAnimals} in 60-300 m über 60 Seeds)`);
+  // Determinismus: gleicher Seed -> gleiche Varianten (auch bei anderer Framerate), anderer Seed -> andere
+  const vsig = C => C.list.map(o => o.type[0] + o.lane + ':' + L.obstacleVariant(C.run, o)).join(',');
+  const d1 = courseObstacles(4711, 1500), d2 = courseObstacles(4711, 1500, { dt: 1 / 144 }), d3 = courseObstacles(4712, 1500);
+  ok(d1.list.length > 80 && vsig(d1) === vsig(d2), `gleicher Seed = gleiche Varianten, auch bei 144 statt 30 fps (${d1.list.length} Hindernisse)`);
+  ok(vsig(d1) !== vsig(d3), 'anderer Seed = andere Varianten-Folge');
+  const rA = L.createRun(L.createProfile(), { seed: 4711 }), rB = L.createRun(L.createProfile(), { seed: 4712 });
+  const late = d1.list.filter(o => o.z >= L.ANIMAL_START);
+  ok(late.every(o => L.obstacleVariant(rA, freshObs(o.type, o.lane, o.z)) === o.variant), 'Variante = reine Funktion von Seed, z, Spur, Art (frische Kopie, neuer Lauf)');
+  const diff = late.filter(o => L.obstacleVariant(rB, freshObs(o.type, o.lane, o.z)) !== o.variant).length;
+  ok(diff > late.length * 0.3, `gleiche Positionen, anderer Seed: ${diff}/${late.length} Varianten anders`);
+  // Merken in o.variant
+  const rc = L.createRun(L.createProfile(), { seed: 9 });
+  const cached = freshObs('high', 1, 777.77);
+  const cv = L.obstacleVariant(rc, cached);
+  ok(L.OBSTACLE_VARIANTS.high.includes(cv) && cached.variant === cv && Object.keys(cached).join() === 'type,lane,z,hit,dead,variant', 'Variante wird in o.variant gemerkt (sonst nichts verändert)');
+  rc.seed = 10;
+  ok(L.obstacleVariant(rc, cached) === cv, 'gemerkte Variante bleibt (auch wenn sich der Hash ändern würde)');
+  // Vorgabe: gueltiges o.variant bleibt (auch vor 60 m und ohne run), ungueltiges wird ersetzt
+  const zg = findVariantZ(r5, 'high', 2, v => v === 'gate', 300);
+  const pe = Object.assign(freshObs('high', 2, zg), { variant: 'eagle' });
+  ok(zg > 0 && L.obstacleVariant(r5, pe) === 'eagle' && pe.variant === 'eagle', 'gültige Vorgabe schlägt den Hash (Tor-Stelle bleibt Adler)');
+  ok(L.obstacleVariant(r5, Object.assign(freshObs('low', 1, 10), { variant: 'croc' })) === 'croc' &&
+    L.obstacleVariant(null, Object.assign(freshObs('block', 0, 900), { variant: 'rhino' })) === 'rhino', 'gültige Vorgabe gilt auch vor 60 m und ohne run');
+  const inval = ['croc', 'rhino', 'totem', 'banana', '', 42, null, {}].map(v => Object.assign(freshObs('high', 2, zg), { variant: v }));
+  ok(inval.every(o => L.obstacleVariant(r5, o) === 'gate' && o.variant === 'gate'), 'ungültige Vorgabe wird durch die berechnete ersetzt (und gemerkt)');
+  ok(L.obstacleVariant(r5, Object.assign(freshObs('block', 1, 20), { variant: 'croc' })) === 'totem', 'ungültige Vorgabe vor 60 m -> klassisch');
+  // obstacleVariant liest/aendert run.rngS nicht: Kurs mit und ohne Abfragen bitgleich
+  const rs = L.createRun(L.createProfile(), { seed: 31 });
+  const s0 = rs.rngS;
+  for (let i = 0; i < 600; i++) L.obstacleVariant(rs, freshObs(['low', 'high', 'block'][i % 3], i % 3, 30 + i * 3.1));
+  ok(rs.rngS === s0, 'obstacleVariant ändert run.rngS nicht');
+  const qa = courseObstacles(2024, 6000, { query: true }), qb = courseObstacles(2024, 6000);
+  const osig = C => JSON.stringify(C.list.map(o => [o.type, o.lane, o.z]));
+  ok(qa.list.length > 300 && osig(qa) === osig(qb) && JSON.stringify(qa.run.rowLog) === JSON.stringify(qb.run.rowLog) && qa.run.rngS === qb.run.rngS &&
+    qa.run.coinsSpawned === qb.run.coinsSpawned && JSON.stringify(qa.run.pickups) === JSON.stringify(qb.run.pickups),
+    `Kurs mit/ohne obstacleVariant bei jedem Schritt bitgleich (${qa.list.length} Hindernisse, Reihen, Münzen, rngS)`);
+  ok(qa.list.every((o, i) => o.variant === L.obstacleVariant(qb.run, qb.list[i])), 'Varianten unabhängig vom Zeitpunkt der Abfrage');
+  // Anteile ueber einen langen Kurs (20 km): Krokodil ~40 %, Flugzeug ~25 %, Adler ~25 %, Nashorn ~40 %
+  const K = courseObstacles(4242, 20000, { dt: 1 / 15 });
+  const cnt = {}, tot = { low: 0, high: 0, block: 0 };
+  for (const o of K.list) {
+    if (o.z < L.ANIMAL_START) continue;
+    tot[o.type]++;
+    const v = L.obstacleVariant(K.run, o);
+    cnt[v] = (cnt[v] || 0) + 1;
+  }
+  const pc = (v, t) => 100 * (cnt[v] || 0) / Math.max(1, tot[t]);
+  const sh = { croc: pc('croc', 'low'), plane: pc('plane', 'high'), eagle: pc('eagle', 'high'), rhino: pc('rhino', 'block') };
+  const want = { croc: 40, plane: 25, eagle: 25, rhino: 40 };
+  const off = Object.keys(want).filter(k => !(Math.abs(sh[k] - want[k]) <= 10));
+  ok(tot.low > 300 && tot.high > 200 && tot.block > 300, `20 km: genug Hindernisse (LOW ${tot.low}, HIGH ${tot.high}, BLOCK ${tot.block})`);
+  ok(off.length === 0, 'Tier-Anteile im Zielband ±10 Punkte (' + Object.keys(want).map(k => `${k} ${sh[k].toFixed(1)} %`).join(', ') + ')' + (off.length ? ' daneben: ' + off.join(',') : ''));
+  const missing = Object.values(L.OBSTACLE_VARIANTS).flat().filter(v => !cnt[v]);
+  ok(missing.length === 0, 'alle 7 Varianten kommen vor (' + Object.values(L.OBSTACLE_VARIANTS).flat().map(v => `${v} ${cnt[v] || 0}`).join(', ') + ')');
+  info(`Tier-Varianten (20 km, Seed 4242, ab 60 m): Krokodil ${sh.croc.toFixed(1)} % von ${tot.low} LOW, Flugzeug ${sh.plane.toFixed(1)} % + Adler ${sh.eagle.toFixed(1)} % von ${tot.high} HIGH, Nashorn ${sh.rhino.toFixed(1)} % von ${tot.block} BLOCK`);
+  // Hash-Guete: viele Seeds/Positionen -> Anteile eng am Ziel, Nachbarspuren derselben Reihe unabhaengig
+  const big = { croc: 0, plane: 0, eagle: 0, rhino: 0 };
+  let nBig = 0, pair = 0, rowsBig = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const r = L.createRun(L.createProfile(), { seed: seed * 104729 });
+    for (let k = 0; k < 250; k++) {
+      const z = 60 + k * 13.37 + seed * 0.11;
+      const lows = [0, 1, 2].map(l => L.obstacleVariant(r, freshObs('low', l, z)));
+      for (let l = 0; l < 3; l++) {
+        nBig++;
+        if (lows[l] === 'croc') big.croc++;
+        const hv = L.obstacleVariant(r, freshObs('high', l, z));
+        if (hv === 'plane') big.plane++; else if (hv === 'eagle') big.eagle++;
+        if (L.obstacleVariant(r, freshObs('block', l, z)) === 'rhino') big.rhino++;
+      }
+      rowsBig++;
+      if (lows[0] === 'croc' && lows[1] === 'croc') pair++;
+    }
+  }
+  const offBig = Object.keys(want).filter(k => !(Math.abs(100 * big[k] / nBig - want[k]) <= 2));
+  ok(offBig.length === 0, `Hash: Anteile über ${nBig} Positionen je Art auf ±2 Punkte genau (` + Object.keys(want).map(k => `${k} ${(100 * big[k] / nBig).toFixed(1)} %`).join(', ') + ')');
+  ok(Math.abs(pair / rowsBig - 0.16) <= 0.02, `Hash: Nachbarspuren unabhängig (Krokodil+Krokodil ${(100 * pair / rowsBig).toFixed(1)} %, erwartet 16 %)`);
+  let same = 0, badRet = 0;
+  for (let i = 0; i < 6000; i++) {
+    const z = 60 + i * 3.3, l = i % 3;
+    const lv = L.obstacleVariant(r5, freshObs('low', l, z)), hv = L.obstacleVariant(r5, freshObs('high', l, z)), bv = L.obstacleVariant(r5, freshObs('block', l, z));
+    if ((lv === 'croc') === (bv === 'rhino')) same++;
+    if (!L.OBSTACLE_VARIANTS.low.includes(lv) || !L.OBSTACLE_VARIANTS.high.includes(hv) || !L.OBSTACLE_VARIANTS.block.includes(bv)) badRet++;
+  }
+  ok(Math.abs(same / 6000 - 0.52) <= 0.04, `Hash: Art fließt ein (Krokodil/Nashorn an gleicher Stelle unabhängig, Übereinstimmung ${(100 * same / 6000).toFixed(1)} %, erwartet 52 %)`);
+  for (const z of [1e5, 2.2e7, 1e9, 1e12]) for (const t of ['low', 'high', 'block']) if (!L.OBSTACLE_VARIANTS[t].includes(L.obstacleVariant(r5, freshObs(t, 2, z)))) badRet++;
+  ok(badRet === 0, 'immer eine gültige Variante der eigenen Art (auch bei riesigen z) ' + (badRet || ''));
+
+  // Absturz in ein Krokodil direkt voraus: Art, Variante, Spur, z an Lauf und Event
+  const cr = bareRun(71, 10);
+  const croc = Object.assign(addObs(cr, 'low', 1, 6), { variant: 'croc' });
+  const cev = step(cr, 1.0).filter(e => e.type === 'crash');
+  ok(cr.dead && cr.crashKind === 'low' && cr.crashVariant === 'croc', 'Krokodil voraus: Absturz mit crashKind low + crashVariant croc');
+  ok(cr.crashLane === 1 && cr.crashZ === croc.z, 'crashLane/crashZ = Spur und z des Krokodils');
+  ok(cev.length === 1 && cev[0].kind === 'low' && cev[0].variant === 'croc' && cev[0].lane === 1 && cev[0].z === croc.z, 'crash-Event mit kind low + variant croc');
+  // jede Variante frontal (verschiedene Spuren)
+  const badV = [];
+  let vi = 0;
+  for (const type of ['low', 'high', 'block']) for (const v of L.OBSTACLE_VARIANTS[type]) {
+    const lane = vi++ % 3;
+    const r = bareRun(72 + vi, 10);
+    r.lane = r.targetLane = lane;
+    const o = Object.assign(addObs(r, type, lane, 6), { variant: v });
+    const e = step(r, 1.0).find(x => x.type === 'crash');
+    if (!(r.dead && r.crashKind === type && r.crashVariant === v && r.crashLane === lane && r.crashZ === o.z && e && e.kind === type && e.variant === v && e.lane === lane)) badV.push(v);
+  }
+  ok(badV.length === 0, 'Absturz je Variante (alle 7): crashKind/crashVariant/crashLane/crashZ + crash-Event' + (badV.length ? ' falsch: ' + badV.join(',') : ''));
+  // ohne Vorgabe ab 60 m: crashVariant = berechnete Variante
+  const hr = bareRun(80, 10);
+  hr.distance = 500;
+  const zc = findVariantZ(hr, 'low', 1, v => v === 'croc', 505);
+  const ho = freshObs('low', 1, zc);
+  hr.obstacles.push(ho);
+  const hev = step(hr, 4.0).find(e => e.type === 'crash');
+  ok(zc > 0 && hr.dead && hr.crashVariant === 'croc' && ho.variant === 'croc' && !!hev && hev.variant === 'croc' && hr.crashZ === zc, 'Absturz ohne Vorgabe (500 m): crashVariant aus dem Hash (Krokodil)');
+  // Schild: shield-Event traegt die Variante, kein Absturzgrund
+  const sr = bareRun(81, 10);
+  sr.power.schild = 5;
+  sr.lane = sr.targetLane = 0;
+  const eo = Object.assign(addObs(sr, 'high', 0, 6), { variant: 'eagle' });
+  const sev = step(sr, 1.0).find(e => e.type === 'shield');
+  ok(!sr.dead && !!sev && sev.kind === 'high' && sev.variant === 'eagle' && sev.lane === 0 && sev.z === eo.z, 'Schild-Treffer: shield-Event mit kind high + variant eagle');
+  ok(sr.crashKind === null && sr.crashVariant === null && sr.crashLane === null && sr.crashZ === null, 'Schild-Treffer setzt keinen Absturzgrund');
+  const s2 = bareRun(82, 10);
+  s2.distance = 300;
+  s2.power.schild = 5;
+  const sb = addObs(s2, 'block', 1, 6);
+  const sev2 = step(s2, 1.0).find(e => e.type === 'shield');
+  ok(!!sev2 && L.OBSTACLE_VARIANTS.block.includes(sev2.variant) && sev2.variant === L.obstacleVariant(s2, freshObs('block', 1, sb.z)), 'Schild ohne Vorgabe: variant = berechnete Variante (' + (sev2 && sev2.variant) + ')');
+  // seitlich ins Nashorn: bounce-Event traegt die Variante
+  const bb = bareRun(83, 10);
+  L.runAction(bb, 'left'); step(bb, 0.2);
+  L.runAction(bb, 'right'); L.stepRun(bb, 1 / 60);
+  Object.assign(addObs(bb, 'block', 1, 0.5), { variant: 'rhino' });
+  const bev = step(bb, 0.5).find(e => e.type === 'bounce');
+  ok(!bb.dead && !!bev && bev.variant === 'rhino' && bev.lane === 1, 'Abprallen am Nashorn: bounce-Event mit variant rhino');
+  // Revive loescht crashVariant/crashLane/crashZ (wie crashKind), danach neuer Absturzgrund
+  const p = L.createProfile();
+  p.coins = 1000;
+  const rv = bareRun(84, 10);
+  Object.assign(addObs(rv, 'low', 1, 6), { variant: 'croc' });
+  step(rv, 1.0);
+  ok(rv.dead && rv.crashVariant === 'croc' && rv.crashLane === 1 && rv.crashZ > 0, 'vor dem Revive: Absturzgrund Krokodil');
+  ok(L.reviveRun(p, rv) === 200 && !rv.dead && rv.crashKind === null && rv.crashVariant === null && rv.crashLane === null && rv.crashZ === null,
+    'reviveRun löscht crashKind/crashVariant/crashLane/crashZ');
+  step(rv, 2.1);
+  rv.lane = rv.targetLane = 0;
+  Object.assign(addObs(rv, 'block', 0, 6), { variant: 'rhino' });
+  step(rv, 1.0);
+  ok(rv.dead && rv.crashKind === 'block' && rv.crashVariant === 'rhino' && rv.crashLane === 0, 'nach dem Revive: neuer Absturzgrund Nashorn (Spur 0)');
+  ok(mainRevive(p, rv) && rv.crashKind === null && rv.crashVariant === null && rv.crashLane === null && rv.crashZ === null, 'Revive in Einzelschritten (clearAhead) löscht die Absturzfelder (auch bei Spur 0)');
 }

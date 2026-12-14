@@ -25,8 +25,14 @@ const ICONS = {
   back: I('<path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'),
   leaf: I('<path d="M4 20C4 10 10 4 20 4c0 10-6 16-16 16z" fill="currentColor"/><path d="M4 20 14 10" stroke="rgba(0,0,0,.25)" stroke-width="1.6" stroke-linecap="round"/>'),
   trophy: I('<path d="M7 4h10v4a5 5 0 0 1-10 0zM7 6H4.5a2.5 2.5 0 0 0 2.6 3.4M17 6h2.5a2.5 2.5 0 0 1-2.6 3.4M12 13v3.5M8.5 20h7l-.8-3.5H9.3z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>'),
-  finger: I('<path d="M9.5 11.5V5a1.6 1.6 0 0 1 3.2 0v5.2l4.1.7c1.3.2 2.2 1.4 2 2.7l-.7 4.4a3.2 3.2 0 0 1-3.2 2.7h-3.6c-1 0-2-.5-2.6-1.3L5.6 15.4a1.5 1.5 0 0 1 2.2-2z" fill="#fff" stroke="#1d3d22" stroke-width="1.4" stroke-linejoin="round"/>')
+  finger: I('<path d="M9.5 11.5V5a1.6 1.6 0 0 1 3.2 0v5.2l4.1.7c1.3.2 2.2 1.4 2 2.7l-.7 4.4a3.2 3.2 0 0 1-3.2 2.7h-3.6c-1 0-2-.5-2.6-1.3L5.6 15.4a1.5 1.5 0 0 1 2.2-2z" fill="#fff" stroke="#1d3d22" stroke-width="1.4" stroke-linejoin="round"/>'),
+  drop: I('<path d="M12 2.6c-.4 0-.7.2-.9.6C9.3 6.5 5.4 11.2 5.4 15a6.6 6.6 0 0 0 13.2 0c0-3.8-3.9-8.5-5.7-11.8-.2-.4-.5-.6-.9-.6z" fill="currentColor"/><path d="M8.9 15.3a3.2 3.2 0 0 0 2.6 3.1" fill="none" stroke="rgba(255,255,255,.6)" stroke-width="1.7" stroke-linecap="round"/>')
 };
+// Hindernis-Varianten (Tiere). Namen/Arten kommen aus logic.js (VARIANT_NAMES, OBSTACLE_VARIANTS);
+// diese Tabellen sind nur der Rueckfall fuer eine aeltere logic.js. Klassiker je Art: Baumstamm, Tor, Totem.
+const CLASSIC = { low: 'log', high: 'gate', block: 'totem' };
+const V_NAMES = { log: 'Baumstamm', croc: 'Krokodil', gate: 'Tor', plane: 'Flugzeug', eagle: 'Adler', totem: 'Totem', rhino: 'Nashorn' };
+const V_TYPES = { low: ['log', 'croc'], high: ['gate', 'plane', 'eagle'], block: ['totem', 'rhino'] };
 // Power-up-Symbole (eigene SVGs: auf allen Geräten gleich, keine Emoji-Abhängigkeit)
 const PU_ICON = {
   magnet: I('<path d="M6 4.5v7a6 6 0 0 0 12 0v-7h-4v7a2 2 0 0 1-4 0v-7z" fill="#ff5a4e" stroke="#7a1c14" stroke-width="1.2" stroke-linejoin="round"/><path d="M6 4.5h4v3H6zM14 4.5h4v3h-4z" fill="#e8eef2" stroke="#7a1c14" stroke-width="1.2"/>'),
@@ -53,6 +59,42 @@ const SKIN_AV = {
 function avatar(id) {
   const v = SKIN_AV[id] || SKIN_AV.entdecker;
   return `<svg class="sk-av" viewBox="0 0 40 40" aria-hidden="true"><path d="M7 40c0-8.4 5.6-13.6 13-13.6S33 31.6 33 40z" fill="${v.b}"/>${v.pre}${v.noHead ? '' : `<circle cx="20" cy="18" r="8.6" fill="${v.h}"/>`}${v.post}</svg>`;
+}
+
+// Blutspritzer fuer bloodSplat() (Modus Brutal): SVG-Klecks mit Spritzarmen, Tropfen und nassem Glanz,
+// jedes Mal etwas anders. Weich gerundet (Comic-Stil wie die Low-Poly-Welt), keine Koerperteile.
+const f1 = v => v.toFixed(1);
+function splatSVG(rnd) {
+  const n = 30, TAU = Math.PI * 2, rs = [], p1 = rnd() * TAU, p2 = rnd() * TAU;
+  const dot = (a, r, s) => `<circle cx="${f1(50 + Math.cos(a) * r)}" cy="${f1(50 + Math.sin(a) * r)}" r="${f1(s)}"/>`;
+  // rundlicher Klecks mit weichem Rauschen ...
+  for (let i = 0; i < n; i++) { const a = i / n * TAU; rs.push(24 + Math.sin(a * 3 + p1) * 2.6 + Math.sin(a * 5 + p2) * 1.6 + rnd() * 1.8); }
+  // ... Spritzarme (einzelne Punkte weit nach aussen) mit abgerissenem Tropfen davor, dazu feine Spritzer
+  let drops = '';
+  for (let j = 0, k = 5 + (rnd() * 4 | 0); j < k; j++) {
+    const i = rnd() * n | 0, len = 34 + rnd() * 14;
+    rs[i] = Math.max(rs[i], len);
+    if (rnd() < 0.8) drops += dot(i / n * TAU, len * 0.75 + 10 + rnd() * 7, 1.4 + rnd() * 2.4);
+  }
+  for (let j = 0, k = 3 + (rnd() * 4 | 0); j < k; j++) drops += dot(rnd() * TAU, 33 + rnd() * 14, 0.8 + rnd() * 1.6);
+  const pts = rs.map((r, i) => [50 + Math.cos(i / n * TAU) * r, 50 + Math.sin(i / n * TAU) * r]);
+  const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  const m0 = mid(pts[n - 1], pts[0]);
+  let d = `M${f1(m0[0])} ${f1(m0[1])}`;
+  for (let i = 0; i < n; i++) { const p = pts[i], m = mid(p, pts[(i + 1) % n]); d += `Q${f1(p[0])} ${f1(p[1])} ${f1(m[0])} ${f1(m[1])}`; }
+  return `<svg viewBox="0 0 100 100" aria-hidden="true"><g fill="#6a0710"><path d="${d}"/>${drops}</g><path d="${d}" fill="#a5121c" transform="translate(9 7) scale(.8)"/><ellipse cx="40" cy="37" rx="7.5" ry="4.2" fill="#fff" opacity=".2" transform="rotate(-28 40 37)"/></svg>`;
+}
+// Platz in % des Bildschirms, Groesse in vmin: grosse Kleckse an Ecken und Raendern, kleine Tropfen verteilt,
+// die Mitte (Figur und Angriff) bleibt weitgehend frei
+const SPLATS = [[5, 7, 46], [95, 15, 34], [8, 90, 38], [93, 86, 50], [1, 50, 24], [99, 55, 22], [58, 3, 20]];
+const DRIPS = [[6, 9], [12, 4], [94, 17], [57, 5]];
+function splatsHTML(rnd) {
+  const one = (x, y, s, c) => `<div class="${c}" style="left:${f1(x)}%;top:${f1(y)}%;width:${f1(s)}vmin;height:${f1(s)}vmin;--r:${rnd() * 360 | 0}deg;--d:${rnd() * 70 | 0}ms">${splatSVG(rnd)}</div>`;
+  let h = '';
+  for (const [x, y, s] of SPLATS) h += one(x + (rnd() - 0.5) * 6, y + (rnd() - 0.5) * 6, s * (0.85 + rnd() * 0.3), 'spl');
+  for (let i = 0; i < 7; i++) h += one(16 + rnd() * 68, 12 + rnd() * 72, 3 + rnd() * 6, 'spl small');
+  for (const [x, y] of DRIPS) h += `<i class="drip" style="left:${f1(x + (rnd() - 0.5) * 4)}%;top:${f1(y)}%;height:${f1(9 + rnd() * 14)}vmin;--d:${80 + rnd() * 160 | 0}ms"></i>`;
+  return h;
 }
 
 export function createHud(G) {
@@ -89,6 +131,13 @@ export function createHud(G) {
         <div class="menu-stats">
           <div class="stat-pill"><span class="lbl">${ICONS.trophy}Highscore</span><b id="mHigh" class="num">0</b></div>
           <div class="stat-pill coins"><span class="lbl">Münzen</span><b class="num">${COIN_SVG}<span id="mCoins">0</span></b></div>
+        </div>
+        <div id="modePick" class="mode-pick" role="group" aria-labelledby="modeLbl">
+          <span id="modeLbl" class="mode-lbl">Modus</span>
+          <div class="seg">
+            <button id="modeNormal" class="seg-btn" data-brutal="0" type="button" aria-pressed="true" title="Normal: ohne Blut – ein Treffer wirft dich nur um"><b>Normal</b><small>ohne Blut</small></button>
+            <button id="modeBrutal" class="seg-btn red" data-brutal="1" type="button" aria-pressed="false" title="Brutal: mit Blut – Tiere und Totems fressen dich"><b>${ICONS.drop}Brutal</b><small>mit Blut</small></button>
+          </div>
         </div>
       </header>
       <div class="menu-gap" aria-hidden="true"></div>
@@ -167,10 +216,10 @@ export function createHud(G) {
       <h2 id="tutTitle" class="tut-title"><i class="h-leaf">${ICONS.leaf}</i>So läuft’s!</h2>
       <div class="tut-grid">
         <div class="tut-item"><div class="demo lr"><span class="trail"></span><span class="fing">${ICONS.finger}</span></div><div>Links/rechts wischen:<br><b>Spur wechseln</b></div></div>
-        <div class="tut-item"><div class="demo up"><span class="trail"></span><span class="fing">${ICONS.finger}</span></div><div>Hoch wischen:<br><b>Springen</b> über Baumstämme</div></div>
-        <div class="tut-item"><div class="demo down"><span class="trail"></span><span class="fing">${ICONS.finger}</span></div><div>Runter wischen:<br><b>Rutschen</b> unter Tore</div></div>
+        <div class="tut-item"><div class="demo up"><span class="trail"></span><span class="fing">${ICONS.finger}</span></div><div>Hoch wischen:<br><b>Springen</b> über Baumstämme und Krokodile</div></div>
+        <div class="tut-item"><div class="demo down"><span class="trail"></span><span class="fing">${ICONS.finger}</span></div><div>Runter wischen:<br><b>Rutschen</b> unter Tore, Adler und Flugzeuge</div></div>
       </div>
-      <p class="tut-note">Sammle Münzen und weiche Totems aus!</p>
+      <p class="tut-note">Sammle Münzen – und weiche Totems und <span class="nw">Nashörnern aus!</span></p>
       <button id="tutBtn" class="btn big primary" type="button">Los geht’s!</button>
     </div>`;
 
@@ -194,6 +243,46 @@ export function createHud(G) {
   let goTimer = 0;
   let tutOpen = false;
 
+  // ---------- Hindernis-Varianten (Tiere) ----------
+  const VARS = L.OBSTACLE_VARIANTS || V_TYPES;
+  const vName = v => (L.VARIANT_NAMES && L.VARIANT_NAMES[v]) || V_NAMES[v] || String(v || '');
+  const vKind = v => Object.keys(VARS).find(k => VARS[k].includes(v)) || null;
+  const isKind = k => k === 'low' || k === 'high' || k === 'block';
+  // Variante eines Hindernisses (logic.js obstacleVariant: deterministisch, in o.variant gemerkt); fehlt sie: Klassiker
+  function variantOf(run, o) {
+    if (typeof L.obstacleVariant === 'function') { try { const v = L.obstacleVariant(run, o); if (v) return v; } catch { /* Rueckfall */ } }
+    return (VARS[o.type] || []).includes(o.variant) ? o.variant : CLASSIC[o.type] || o.type;
+  }
+  // Absturzgrund (st.crashKind / st.crashVariant) -> [Art, Variante]; fehlende oder unpassende Variante = Klassiker der Art
+  function crashCause(kind, variant) {
+    const vk = variant ? vKind(variant) : null;
+    const k = isKind(kind) ? kind : vk;
+    return k ? [k, vk === k ? variant : CLASSIC[k]] : [null, null];
+  }
+
+  // ---------- Blut-Overlay (nur Modus Brutal: main.js ruft bloodSplat() beim Absturz) ----------
+  // Rote Spritzer ueber dem Spiel (~1,5 s, verblassen), unter Pause-Knopf und Game-Over-Panel (erstes Kind von #hud),
+  // pointer-events: none. Reduzierte Bewegung: stehendes Bild, kuerzer. Erneuter Aufruf startet neu.
+  // bloodSplat({ hold: true }) bleibt stehen (nur fuer Screenshots, s. shot.html do=blood).
+  const bloodEl = $('bloodFx') || (() => {
+    const d = document.createElement('div');
+    d.id = 'bloodFx'; d.className = 'blood-fx'; d.setAttribute('aria-hidden', 'true');
+    hud.prepend(d);
+    return d;
+  })();
+  let bloodTimer = 0;
+  function clearBlood() {
+    clearTimeout(bloodTimer); bloodTimer = 0;
+    if (bloodEl.classList.contains('on')) { bloodEl.classList.remove('on'); bloodEl.textContent = ''; }
+  }
+  function bloodSplat(opts) {
+    clearBlood();
+    bloodEl.innerHTML = splatsHTML(Math.random);
+    void bloodEl.offsetWidth; // Animationen neu starten
+    bloodEl.classList.add('on');
+    if (!(opts && opts.hold)) bloodTimer = setTimeout(clearBlood, RM.matches ? 900 : 1600);
+  }
+
   // ---------- Toasts ----------
   const recent = new Map();
   function toast(msg, ms = 2200) {
@@ -213,6 +302,8 @@ export function createHud(G) {
   // ---------- Anzeige-Modi ----------
   function setMode(m) {
     mode = m;
+    // Blut nur waehrend der Absturz-Szene (Modus 'run'): alles andere raeumt es sofort weg
+    if (m !== 'run') clearBlood();
     root.dataset.ui = m;
     cls(E.runHud, 'on', m === 'run' || m === 'count');
     cls(E.runHud, 'dim', m === 'count');
@@ -247,7 +338,18 @@ export function createHud(G) {
     txt(q('#mCoins'), fmt(p.coins));
     renderWorldRow();
     renderSoundBtn();
+    renderModePick();
     if (mode === 'shop') txt(q('#sCoins'), fmt(p.coins));
+  }
+  // Modus Normal | Brutal (profile.brutal): aktiver Knopf gruen bzw. rot, aria-pressed
+  function renderModePick() {
+    const on = !!G.getProfile().brutal;
+    for (const b of hud.querySelectorAll('#modePick [data-brutal]')) {
+      const sel = (b.dataset.brutal === '1') === on;
+      cls(b, 'on', sel);
+      if (b.getAttribute('aria-pressed') !== String(sel)) b.setAttribute('aria-pressed', String(sel));
+    }
+    cls(q('#modePick'), 'brutal', on);
   }
   function renderWorldRow() {
     const p = G.getProfile();
@@ -417,19 +519,26 @@ export function createHud(G) {
   }));
 
   // ---------- Game Over ----------
-  // Tipp passend zum Hindernis, an dem der Lauf endete (st.crashKind aus logic.js: low | high | block)
+  // Tipp passend zum Hindernis, an dem der Lauf endete (st.crashKind: low | high | block, st.crashVariant: Tier/Klassiker)
   // [Symbol, Satzanfang, Wisch-Anweisung] – die Anweisung bricht nicht um (schöner Zeilenfall auf schmalen Telefonen)
   const OVER_TIP = {
-    low: [ICONS.up, 'Über Baumstämme springst du –', 'nach oben wischen.'],
-    high: [ICONS.down, 'Unter Tore rutschst du –', 'nach unten wischen.'],
-    block: [ICONS.lr, 'Totems weichst du aus –', 'nach links oder rechts wischen.']
+    log: [ICONS.up, 'Über Baumstämme springst du –', 'nach oben wischen.'],
+    croc: [ICONS.up, 'Über Krokodile springst du –', 'nach oben wischen.'],
+    gate: [ICONS.down, 'Unter Tore rutschst du –', 'nach unten wischen.'],
+    plane: [ICONS.down, 'Unter Flugzeugen rutschst du durch –', 'nach unten wischen.'],
+    eagle: [ICONS.down, 'Unter Adlern rutschst du durch –', 'nach unten wischen.'],
+    totem: [ICONS.lr, 'Totems weichst du aus –', 'nach links oder rechts wischen.'],
+    rhino: [ICONS.lr, 'Nashörnern weichst du aus –', 'nach links oder rechts wischen.']
   };
-  function renderOverTip(kind) {
+  // Titel im Modus Brutal je Variante (Normal immer "Autsch!", Baumstamm/Tor auch in Brutal)
+  const OVER_TITLE = { croc: 'Gefressen!', totem: 'Verschlungen!', eagle: 'Weggeschleppt!', plane: 'Erwischt!', rhino: 'Aufgespießt!' };
+  function renderOverTip(kind, variant) {
     const el = q('#overTip');
     const panel = q('.panel.over');
-    const t = kind === 'low' || kind === 'high' || kind === 'block' ? OVER_TIP[kind] : null;
+    const t = kind ? OVER_TIP[variant] || OVER_TIP[CLASSIC[kind]] : null;
     if (!t) { el.hidden = true; panel.removeAttribute('aria-describedby'); return; }
-    if (el._k !== kind) { el._k = kind; el.className = 'over-tip t-' + kind; el.innerHTML = `<span class="hh">${t[0]}</span><span class="tip-txt"><b>Tipp:</b> ${t[1]} <span class="nw">${t[2]}</span></span>`; }
+    const key = kind + '/' + variant;
+    if (el._k !== key) { el._k = key; el.className = `over-tip t-${kind} v-${variant}`; el.innerHTML = `<span class="hh">${t[0]}</span><span class="tip-txt"><b>Tipp:</b> ${t[1]} <span class="nw">${t[2]}</span></span>`; }
     el.hidden = false;
     panel.setAttribute('aria-describedby', 'overTip');
   }
@@ -452,8 +561,12 @@ export function createHud(G) {
       note.hidden = false;
       txt(note, st.reviveAffordable ? `Guthaben: ${fmt(p.coins)} Münzen` : `Zu wenig Münzen (${fmt(p.coins)} von ${fmt(st.reviveCost)})`);
     } else { rb.hidden = true; note.hidden = true; }
-    txt(q('#overTitle'), 'Autsch!');
-    renderOverTip(st.crashKind);
+    // Titel/Optik je Modus: st.brutal (fehlt es, zaehlt das Profil), Variante fehlt -> Klassiker der Art
+    const [kind, variant] = crashCause(st.crashKind, st.crashVariant);
+    const brutal = st.brutal != null ? !!st.brutal : !!p.brutal;
+    txt(q('#overTitle'), (brutal && OVER_TITLE[variant]) || 'Autsch!');
+    cls(q('.panel.over'), 'gore', brutal && !!kind);
+    renderOverTip(kind, variant);
   }
 
   // ---------- Countdown ----------
@@ -474,11 +587,11 @@ export function createHud(G) {
 
   // ---------- Erste-Runde-Hinweise ----------
   let hintsOn = false, hintObs = null, hintCount = 0;
-  // Hindernisnamen wie die 3D-Modelle: LOW = Baumstamm, HIGH = Tor, BLOCK = Totem
+  // Wisch-Anweisung je Art; Name je Variante wie die 3D-Modelle ("Krokodil: Hoch wischen!", "Adler: Runter wischen!")
   const HINT = {
-    low: [ICONS.up, 'Baumstamm: <b>Hoch wischen!</b>'],
-    high: [ICONS.down, 'Tor: <b>Runter wischen!</b>'],
-    block: [ICONS.lr, 'Totem: <b>Zur Seite wischen!</b>']
+    low: [ICONS.up, 'Hoch wischen!'],
+    high: [ICONS.down, 'Runter wischen!'],
+    block: [ICONS.lr, 'Zur Seite wischen!']
   };
   function hideHint() { if (H.hint && !H.hint.hidden) { H.hint.hidden = true; hintObs = null; } }
   function updateHints(run) {
@@ -497,8 +610,9 @@ export function createHud(G) {
       hintObs = best;
       hintCount++;
       const h = HINT[best.type] || HINT.block;
-      H.hint.innerHTML = `<span class="hh">${h[0]}</span><span>${h[1]}</span>`;
-      H.hint.className = 'hint t-' + best.type;
+      const v = variantOf(run, best);
+      H.hint.innerHTML = `<span class="hh">${h[0]}</span><span>${esc(vName(v))}: <b>${h[1]}</b></span>`;
+      H.hint.className = `hint t-${best.type} v-${v}`;
       H.hint.hidden = false;
     }
   }
@@ -580,6 +694,16 @@ export function createHud(G) {
     const b = e.target.closest('[data-world]');
     if (b) G.actions.menuWorld(b.dataset.world);
   });
+  q('#modePick').addEventListener('click', e => {
+    const b = e.target.closest('[data-brutal]');
+    if (!b) return;
+    const on = b.dataset.brutal === '1';
+    if (!!G.getProfile().brutal === on) return; // schon aktiv
+    if (typeof G.actions.setBrutal === 'function') G.actions.setBrutal(on); // speichert + refreshMenu
+    else G.getProfile().brutal = on; // Rueckfall ohne main.js-Aktion (nicht gespeichert)
+    renderModePick();
+    anim(b, [{ transform: 'scale(1)' }, { transform: 'scale(1.08)' }, { transform: 'scale(1)' }], { duration: 220, easing: 'ease-out' });
+  });
   q('#pauseBtn').addEventListener('click', () => G.actions.pause());
   q('#resumeBtn').addEventListener('click', () => G.actions.resume());
   q('#quitBtn').addEventListener('click', () => G.actions.quit());
@@ -615,6 +739,7 @@ export function createHud(G) {
     startHints() { hintsOn = true; hintCount = 0; },
     refreshMenu,
     renderShop,
+    bloodSplat, // Blut-Overlay (~1,5 s); main.js ruft es nur im Modus Brutal beim Absturz
     // Freie Bildfläche für die 3D-Vorschau (normiert 0..1), z. B. für eine Kamera-Verschiebung in world.js
     previewFocus() {
       const r = q('.shop-preview')?.getBoundingClientRect();

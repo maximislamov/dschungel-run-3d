@@ -13,6 +13,7 @@ const AUTOSTART = Q.get('autostart') === '1';
 const WORLD_PARAM = Q.get('world') || '';
 const SHOP_PARAM = Q.get('shop') === '1';
 const OVER_PARAM = Q.get('over') === '1';
+const BRUTAL_PARAM = Q.has('brutal') ? Q.get('brutal') === '1' : null; // Test/Screenshot: Modus erzwingen (1 = Brutal, 0 = Normal)
 
 // ---------- Profil & Speichern ----------
 function loadProfile() {
@@ -37,6 +38,7 @@ if (WORLD_PARAM && L.worldById(WORLD_PARAM)) {
   if (L.worldOwned(profile, WORLD_PARAM)) L.selectWorld(profile, WORLD_PARAM);
   else if (profile.coins >= L.worldCost(WORLD_PARAM)) { L.buyWorld(profile, WORLD_PARAM); L.selectWorld(profile, WORLD_PARAM); }
 }
+if (BRUTAL_PARAM != null) profile.brutal = BRUTAL_PARAM;
 
 // ---------- Sound (WebAudio, synthetisiert) ----------
 // iOS: AudioContext erst in einer Geste erzeugen/fortsetzen (pointerup/touchend/click).
@@ -209,6 +211,104 @@ const sfx = (() => {
       }
     }
   }
+  // ---------- Tiere: Absturz (Normal/Brutal) und Anflug-Warnung ----------
+  // Bausteine (d = Verzoegerung in s, k = Lautstaerke-Faktor)
+  function snap(d, k = 1) { // Kiefer klappt zu
+    noise(0.045, 0.4 * k, d, { filter: 'bandpass', f0: 2400, f1: 1100, q: 1.3, attack: 0.002 });
+    tone(210, 70, 0.07, 'square', 0.18 * k, d);
+  }
+  function hiss(d, dur = 0.3, k = 1) { noise(dur, 0.13 * k, d, { filter: 'highpass', f0: 3600, attack: 0.05 }); } // Fauchen
+  function snort(d, k = 1) { // Schnauben (zweimal)
+    noise(0.12, 0.26 * k, d, { filter: 'bandpass', f0: 760, f1: 380, q: 2.4, attack: 0.01 });
+    noise(0.2, 0.22 * k, d + 0.15, { filter: 'bandpass', f0: 880, f1: 300, q: 2.4, attack: 0.01 });
+  }
+  function stomp(d, k = 1) { tone(78, 40, 0.13, 'sine', 0.42 * k, d); noise(0.06, 0.1 * k, d, { f0: 400 }); } // Stampfen
+  function screech(d, k = 1) { // Adlerschrei "kiii-eeer"
+    tone(2000, 2900, 0.07, 'sawtooth', 0.05 * k, d, { attack: 0.01 });
+    tone(2900, 1700, 0.42, 'sawtooth', 0.055 * k, d + 0.07);
+    tone(3300, 1950, 0.38, 'triangle', 0.09 * k, d + 0.075);
+    noise(0.36, 0.05 * k, d + 0.05, { filter: 'bandpass', f0: 3100, f1: 2000, q: 4 });
+  }
+  function flap(d, k = 1) { noise(0.14, 0.16 * k, d, { filter: 'bandpass', f0: 700, f1: 260, q: 1.2, attack: 0.04 }); } // Fluegelschlag
+  function engine(d, k = 1) { // Motor-Whoosh, Tonhoehe faellt (Doppler)
+    tone(170, 75, 0.6, 'sawtooth', 0.09 * k, d, { attack: 0.03 });
+    tone(340, 150, 0.55, 'square', 0.035 * k, d, { attack: 0.03 });
+    noise(0.22, 0.2 * k, d, { filter: 'bandpass', f0: 600, f1: 2400, q: 1, attack: 0.12 });
+    noise(0.4, 0.18 * k, d + 0.24, { filter: 'bandpass', f0: 2400, f1: 500, q: 1 });
+  }
+  function grind(d, k = 1) { // Stein mahlt
+    tone(56, 44, 0.5, 'square', 0.05 * k, d, { attack: 0.08 });
+    for (let i = 0; i < 6; i++) noise(0.07, 0.16 * k, d + i * 0.075, { filter: 'bandpass', f0: 500 + Math.random() * 600, q: 3 });
+  }
+  function thud(d, k = 1) { tone(120, 45, 0.18, 'sine', 0.5 * k, d); noise(0.12, 0.2 * k, d, { f0: 600, f1: 150 }); } // Aufschlag
+  function impact(vol = 0.55) { // Aufprall (bisheriger Crash-Klang)
+    noise(0.5, vol, 0, { f0: 1800, f1: 180 });
+    tone(160, 40, 0.42, 'sine', 0.55);
+    tone(95, 45, 0.3, 'sawtooth', 0.12, 0.01);
+  }
+  function chomp(d, k = 1) { // knackiger Biss: Schlag + Knirschen
+    tone(230, 65, 0.09, 'square', 0.2 * k, d);
+    for (let i = 0; i < 4; i++) noise(0.035, 0.3 * k, d + 0.015 + i * 0.033, { filter: 'bandpass', f0: 1700 + Math.random() * 1700, q: 1.6, attack: 0.002 });
+  }
+  function splat(d, k = 1) { // nasses Klatschen
+    noise(0.3, 0.38 * k, d, { filter: 'lowpass', f0: 2600, f1: 240, q: 2.2, attack: 0.003 });
+    tone(330, 70, 0.17, 'sine', 0.28 * k, d + 0.01);
+    noise(0.16, 0.1 * k, d + 0.1, { filter: 'bandpass', f0: 950, f1: 420, q: 5 });
+  }
+  // Normal: kurze Tier-Reaktion (Zeiten wie die Szenen in world.js: Krokodil schnappt bei ~0.15/0.41 s,
+  // Nashorn wirft den Kopf und schnaubt bei ~0.4 s, Adler fliegt ueber dich hinweg, Totem bebt); Baumstamm/Tor ohne
+  const ANIMAL = {
+    croc(d) { snap(d + 0.1); hiss(d + 0.16); snap(d + 0.36, 0.7); },
+    rhino(d) { stomp(d + 0.03); stomp(d + 0.19, 0.8); snort(d + 0.33); },
+    eagle(d) { screech(d); flap(d + 0.12); flap(d + 0.3, 0.7); },
+    plane(d) { engine(d); },
+    totem(d) { grind(d); }
+  };
+  // Brutal: Angriff mit Biss/Knacken + nassem Klatschen + Tier-Ruf, im Takt der Szenen in world.js (view.deadT)
+  const ATTACK = {
+    croc() { // Maul auf (Fauchen), Zuschnappen ~0.25 s, Kauen, Todesrolle 0.8-1.45 s, letzter Happen ~1.6 s
+      impact(0.3); hiss(0.02, 0.22, 1.2); chomp(0.23); splat(0.26); chomp(0.52, 0.55); splat(0.5, 0.4); splat(0.74, 0.35);
+      for (let i = 0; i < 3; i++) { noise(0.16, 0.22, 0.85 + i * 0.2, { filter: 'bandpass', f0: 300, f1: 900, q: 1, attack: 0.05 }); tone(90, 50, 0.1, 'sine', 0.25, 0.95 + i * 0.2); }
+      splat(1.55, 0.5); chomp(1.6, 0.8);
+    },
+    eagle() { // Krallen packen zu ~0.15 s, traegt dich davon: Fluegelschlaege werden leiser, ferner Schrei
+      impact(0.3); screech(0.02); chomp(0.15, 0.5); splat(0.17);
+      for (let i = 0; i < 5; i++) flap(0.3 + i * 0.37, 1 - i * 0.17);
+      screech(0.95, 0.45);
+    },
+    plane() { // Propeller trifft (Hackgeraeusch), Motor, Aufschlag nach dem Salto ~0.96 s, Motor stottert (Rauch)
+      impact(0.4); engine(0);
+      for (let i = 0; i < 4; i++) noise(0.03, 0.3, i * 0.028, { filter: 'bandpass', f0: 1400, q: 1.5, attack: 0.002 });
+      splat(0.03); thud(0.96); splat(0.97, 0.6);
+      for (const t of [0.35, 0.5, 0.72, 0.95]) tone(70, 55, 0.05, 'square', 0.06, t);
+    },
+    rhino() { // Horn spiesst auf ~0.11 s, Aufschlag ~1.26 s, Schnauben + Stampfen
+      impact(0.35); chomp(0.1, 0.8); splat(0.13); snort(0.78); thud(1.26); splat(1.27, 0.6); stomp(1.33); snort(1.53, 0.8);
+    },
+    totem() { // Maul geht auf (Mahlen), du fliegst hinein, Maul schlaegt zu ~0.6 s, Blut spritzt, Nachkauen
+      grind(0); noise(0.42, 0.16, 0.12, { filter: 'bandpass', f0: 500, f1: 2200, q: 1.2, attack: 0.25 });
+      chomp(0.58); thud(0.6, 1.1); splat(0.61); chomp(0.86, 0.5); splat(0.87, 0.35); chomp(1.08, 0.45); chomp(1.3, 0.4); splat(1.31, 0.3);
+    }
+  };
+  // Absturz: Normal = Aufprall + kurze Tier-Reaktion (ohne Variante = wie bisher); Brutal = Angriff (Baumstamm/Tor: Aufprall + Blut)
+  function crash(v, brutal) {
+    if (brutal && ATTACK[v]) { ATTACK[v](); return; }
+    impact();
+    if (brutal) { splat(0.03); splat(0.36, 0.5); return; }
+    if (ANIMAL[v]) ANIMAL[v](0.05);
+  }
+  // Anflug-Warnung (Flugzeug: Motor-Brummen, Adler: Schrei), leise, Panorama je Spur
+  function approach(v, pan = 0) {
+    if (v === 'plane') {
+      tone(95, 135, 0.75, 'sawtooth', 0.07, 0, { pan, attack: 0.3 });
+      tone(190, 270, 0.7, 'square', 0.025, 0, { pan, attack: 0.3 });
+      noise(0.7, 0.12, 0, { filter: 'bandpass', f0: 420, f1: 1500, q: 1.1, attack: 0.35, pan });
+    } else if (v === 'eagle') {
+      tone(2300, 3000, 0.06, 'sawtooth', 0.03, 0, { pan, attack: 0.01 });
+      tone(3000, 1900, 0.3, 'triangle', 0.06, 0.06, { pan });
+      tone(2700, 1750, 0.3, 'sawtooth', 0.025, 0.065, { pan });
+    }
+  }
   function setMuted(muted) {
     if (!ctx) return;
     try { master.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.03); } catch { /* egal */ }
@@ -229,11 +329,9 @@ const sfx = (() => {
     land(hard) { tone(150, 70, 0.08, 'sine', hard ? 0.34 : 0.2); noise(0.06, hard ? 0.16 : 0.08, 0, { f0: 500 }); },
     swish(dir) { noise(0.1, 0.09, 0, { filter: 'bandpass', f0: 900, f1: 2400, q: 1.4, pan: dir * 0.5 }); },
     bounce() { tone(230, 150, 0.12, 'square', 0.16); tone(120, 60, 0.1, 'sine', 0.3); },
-    crash() {
-      noise(0.5, 0.55, 0, { f0: 1800, f1: 180 });
-      tone(160, 40, 0.42, 'sine', 0.55);
-      tone(95, 45, 0.3, 'sawtooth', 0.12, 0.01);
-    },
+    crash, // crash(variante, brutal); ohne Argumente = bisheriger Aufprall
+    approach,
+    animal(v, d = 0) { const a = ANIMAL[v]; if (a) a(d); },
     shield() { tone(520, 1040, 0.18, 'triangle', 0.32); tone(1040, 1560, 0.24, 'triangle', 0.24, 0.09); noise(0.2, 0.07, 0.02, { filter: 'highpass', f0: 5000 }); },
     power() { [523, 659, 784, 1046].forEach((f, i) => tone(f, f * 1.01, 0.13, 'triangle', 0.24, i * 0.065)); },
     buy() { tone(1318, 1318, 0.08, 'square', 0.12); tone(1760, 1760, 0.2, 'triangle', 0.24, 0.07); noise(0.16, 0.06, 0.07, { filter: 'highpass', f0: 6000 }); },
@@ -254,6 +352,18 @@ let totalT = 0;
 let hitStop = 0;             // Sekunden "Einfrieren" nach Treffer (Juice)
 let previewAngle = 0.6;
 const shopPreview = { active: false };
+// Absturz-Sequenz bis zum Game-Over-Screen: Normal = umfallen (wie bisher), Brutal = Tier-Angriff mit Blut
+// (world.js spielt sie ueber view.deadT ab)
+const DEATH_T = 0.85, DEATH_T_BRUTAL = 1.9;
+const deathTime = () => (profile.brutal ? DEATH_T_BRUTAL : DEATH_T);
+const IMPACT_AT = { croc: 0.26, eagle: 0.17, rhino: 0.12, totem: 0.6 }; // Sekunden bis zum ersten Treffer in world.js
+// Hindernis-Variante (Tier oder Klassiker); fehlt obstacleVariant in logic.js -> Klassiker je Typ
+const CLASSIC = { low: 'log', high: 'gate', block: 'totem' };
+function variantOf(o) {
+  if (!o) return null;
+  if (typeof L.obstacleVariant === 'function') { try { return L.obstacleVariant(run, o) || CLASSIC[o.type] || null; } catch { /* Fallback */ } }
+  return o.variant || CLASSIC[o.type] || null;
+}
 
 const hud = createHud({
   L,
@@ -272,6 +382,7 @@ const hud = createHud({
     revive,
     tutorialDone,
     toggleSound,
+    setBrutal,
     menuWorld,
     previewSkin: id => { hud.previewSkin = id; wake(); },
     equipSkin: id => {
@@ -362,6 +473,7 @@ function tutorialDone() {
 }
 function pause() {
   if (mode !== 'run' && mode !== 'count') return;
+  if (mode === 'run' && run && run.dead) return; // Absturz-Sequenz: kein Pause-Menue ("Weiter" waere sinnlos)
   const wasRun = mode === 'run';
   setMode('pause');
   hud.setCountdown(null);
@@ -403,6 +515,8 @@ function gameOver() {
     newHigh: b.newHigh,
     score: b.score,
     crashKind: run.crashKind || null, // 'low' | 'high' | 'block' | null -> Tipp im Game-Over-Screen
+    crashVariant: run.crashVariant || null, // 'log' | 'croc' | 'gate' | 'plane' | 'eagle' | 'totem' | 'rhino' | null
+    brutal: !!profile.brutal,         // Titel/Text je Modus (z. B. "Gefressen!" nur in Brutal)
     canRevive: L.canRevive(profile, run.revives),
     reviveCost: L.reviveCost(run.revives),
     reviveAffordable: profile.coins >= L.reviveCost(run.revives)
@@ -429,6 +543,15 @@ function toggleSound() {
   hud.refreshMenu();
   if (profile.sound) { sfx.unlock(); sfx.setMuted(false); sfx.click(); }
   else sfx.setMuted(true);
+}
+// Menue-Einstellung "Modus: Normal | Brutal" (profile.brutal, gespeichert). Tiere gibt es in beiden Modi;
+// Brutal: Angriffe mit Blut (world.js liest view.brutal), Blut-Overlay (hud.bloodSplat), laengere Sequenz
+function setBrutal(on) {
+  profile.brutal = !!on;
+  saveProfile();
+  hud.refreshMenu();
+  sfx.click();
+  wake();
 }
 function menuWorld(id) {
   const w = L.worldById(id);
@@ -457,14 +580,16 @@ function handleEvents(events) {
       sfx.coin();
       world.fx('coin', L.laneToX(e.lane), 1.1, e.z);
     } else if (e.type === 'crash') {
-      hitStop = Math.max(hitStop, 0.12);
-      sfx.crash();
+      const brutal = !!profile.brutal;
+      const v = e.variant || (run && run.crashVariant) || CLASSIC[e.kind] || null;
+      hitStop = Math.max(hitStop, brutal ? 0.15 : 0.12);
+      sfx.crash(v, brutal);
       world.fx('crash', L.laneToX(e.lane), 1.2, e.z);
-      try { if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(40); } catch { /* egal */ }
+      try { if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(brutal ? [50, 40, 90] : 40); } catch { /* egal */ }
     } else if (e.type === 'shield') {
       hitStop = Math.max(hitStop, 0.08);
       sfx.shield();
-      world.fx('shield', L.laneToX(e.lane), 1.2, e.z, e.kind);
+      world.fx('shield', L.laneToX(e.lane), 1.2, e.z, e.kind, e.variant || CLASSIC[e.kind]);
       hud.toast('Schild hat dich gerettet!');
     } else if (e.type === 'jump') {
       sfx.jump(); // vorgemerkter Sprung beim Aufsetzen
@@ -526,15 +651,15 @@ function bufferedAction() {
 // - Schwelle in CSS-px relativ zur kurzen Bildschirmseite (iPhone ~22 px, iPad ~30 px);
 //   CSS-px sind bereits DPR-unabhaengig
 // - dominante Achse mit Toleranz: horizontal bis 40 Grad, knappe Diagonalen warten kurz
-// - zweites Wischen im selben Touch: Anker folgt dem Finger in der letzten Richtung,
-//   neue Richtung braucht erneut die Schwelle, Gegenrichtung 1.6x (kein Rueckfeder-Doppeltrigger)
-// - jeder Pointer separat (Multi-Touch), gleiche Aktion zweier Finger <80 ms = einmal
+// - EIN Touch = EINE Aktion: nach dem Ausloesen werden alle weiteren Bewegungen desselben
+//   Fingers ignoriert, bis er abgehoben wird; Aktionen kombinieren = Finger abheben und neu wischen
+// - jeder Pointer separat (Multi-Touch): ein zweiter Finger ist ein neuer Touch mit eigener Aktion;
+//   gleiche Aktion zweier Finger <80 ms = einmal
 // - Start auf Knopf/Overlay wird ignoriert; pointercancel verwirft den Pointer
 const pointers = new Map();
 const NO_SWIPE_SEL = 'button, a, input, select, textarea, label, [role="button"], [data-noswipe]';
 const FLICK_SPEED = 0.45;    // px/ms
 const FLICK_FRAC = 0.55;     // Flick braucht mind. 55 % der Schwelle
-const REVERSE_FRAC = 1.6;
 const AMBIG_LO = 0.7, AMBIG_HI = 1.0, H_RATIO = 0.84; // ay/ax: < 0.84 -> horizontal (40 Grad)
 let lastGlobal = { action: null, t: -1e9, id: null };
 function swipeThreshold() {
@@ -558,7 +683,6 @@ function classify(dx, dy, final) {
   if (r < H_RATIO) return dx < 0 ? 'left' : 'right';
   return dy < 0 ? 'jump' : 'duck';
 }
-const OPP = { left: 'right', right: 'left', jump: 'duck', duck: 'jump' };
 function speedOf(p, now) {
   // Geschwindigkeit ueber die letzten ~70 ms
   let base = p.samples[0];
@@ -567,57 +691,46 @@ function speedOf(p, now) {
   return Math.hypot(p.x - base.x, p.y - base.y) / Math.max(8, now - base.t);
 }
 function trySwipe(p, now, final) {
+  if (p.count > 0) return; // ein Touch = eine Aktion; der Rest des Wischs zaehlt nicht
   const thr = swipeThreshold();
   const dx = p.x - p.ax, dy = p.y - p.ay;
   const dist = Math.hypot(dx, dy);
   if (dist < thr * FLICK_FRAC * 0.9) return;
-  let dir = classify(dx, dy, final || dist >= thr * 1.6);
+  const dir = classify(dx, dy, final || dist >= thr * 1.6);
   if (!dir) return;
-  if (p.lastDir && dir === p.lastDir) return; // Anker folgt -> eigentlich unmoeglich
-  const reverse = p.lastDir && dir === OPP[p.lastDir];
-  if (p.lastDir && now - p.lastT < (reverse ? 90 : 60)) return;
-  let need = reverse ? thr * REVERSE_FRAC : thr;
-  if (final) need = reverse ? thr * REVERSE_FRAC : thr * 0.7;
-  const flick = !reverse && !final && dist >= thr * FLICK_FRAC && speedOf(p, now) >= FLICK_SPEED;
+  const need = final ? thr * 0.7 : thr;
+  const flick = !final && dist >= thr * FLICK_FRAC && speedOf(p, now) >= FLICK_SPEED;
   if (dist < need && !flick) return;
-  p.lastDir = dir; p.lastT = now; p.count++;
-  p.ax = p.x; p.ay = p.y;
+  p.count++;
   // zwei Finger, gleiche Aktion, fast gleichzeitig -> nur einmal
   if (lastGlobal.action === dir && lastGlobal.id !== p.id && now - lastGlobal.t < 80) return;
   lastGlobal = { action: dir, t: now, id: p.id };
   doAction(dir);
 }
-function followAnchor(p) {
-  // Anker in der zuletzt gewischten Richtung mitziehen: Weiterwischen loest nichts erneut aus
-  const d = p.lastDir;
-  if (d === 'left' && p.x < p.ax) p.ax = p.x;
-  else if (d === 'right' && p.x > p.ax) p.ax = p.x;
-  else if (d === 'jump' && p.y < p.ay) p.ay = p.y;
-  else if (d === 'duck' && p.y > p.ay) p.ay = p.y;
-}
 function onDown(e) {
   wake();
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (pointers.size >= 3) return;
+  if (!pointers.size) lastGlobal.action = null; // Abheben beendet die Multi-Touch-Gruppe
   const now = performance.now();
   const ignore = !swipeAllowedFrom(e.target);
   pointers.set(e.pointerId, {
     id: e.pointerId, type: e.pointerType, ignore,
     x: e.clientX, y: e.clientY, ax: e.clientX, ay: e.clientY,
-    samples: [{ x: e.clientX, y: e.clientY, t: now }], lastDir: null, lastT: -1e9, count: 0
+    samples: [{ x: e.clientX, y: e.clientY, t: now }], count: 0
   });
 }
 function onMove(e) {
   const p = pointers.get(e.pointerId);
   if (!p || p.ignore) return;
   if (p.type === 'mouse' && !(e.buttons & 1)) { pointers.delete(e.pointerId); return; }
+  if (p.count) return;
   const now = performance.now();
   p.x = e.clientX; p.y = e.clientY;
   p.samples.push({ x: p.x, y: p.y, t: now });
   while (p.samples.length > 2 && now - p.samples[1].t > 70) p.samples.shift();
   if (p.samples.length > 12) p.samples.shift();
   if (!canSteer()) { p.ax = p.x; p.ay = p.y; return; } // z. B. Countdown: Finger liegt, kein Altwischen
-  if (p.lastDir) followAnchor(p);
   trySwipe(p, now, false);
 }
 function onUp(e) {
@@ -626,7 +739,6 @@ function onUp(e) {
   sfx.unlock(); // iOS: pointerup/touchend zaehlen als Nutzergeste
   if (!p || p.ignore || !canSteer()) return;
   if (e.clientX != null) { p.x = e.clientX; p.y = e.clientY; }
-  if (p.lastDir) followAnchor(p);
   trySwipe(p, performance.now(), true); // kurzer Wisch, der vor der Schwelle endet
 }
 function onCancel(e) { pointers.delete(e.pointerId); }
@@ -699,7 +811,8 @@ function autoPause() {
 }
 function onHidden() {
   autoPause();
-  if (run && !run.dead) L.bankCoins(profile, run); // iOS killt Hintergrund-Tabs: Rundenmünzen sichern
+  if (mode === 'run' && run && run.dead) gameOver(); // Absturz-Sequenz im Hintergrund: sofort abschliessen (bucht Lauf + Highscore)
+  else if (run && !run.dead) L.bankCoins(profile, run); // iOS killt Hintergrund-Tabs: Rundenmünzen sichern
   saveProfile();
   sfx.suspend();
 }
@@ -740,9 +853,11 @@ function simulate(dt) {
   const h = dt / n;
   for (let i = 0; i < n && mode === 'run' && run; i++) {
     if (run.dead) {
+      const impact = IMPACT_AT[run.crashVariant] || 0;
+      if (profile.brutal && deadT <= impact && deadT + h > impact) hud.bloodSplat();
       deadT += h;
       run.shake = Math.max(0, run.shake - h); // Kamera beruhigt sich nach dem Absturz
-      if (deadT > 0.85) { gameOver(); break; }
+      if (deadT > deathTime()) { gameOver(); break; }
       continue;
     }
     const jumpingBefore = run.jumping;
@@ -752,6 +867,28 @@ function simulate(dt) {
     if (run.dead) continue;
     if (jumpingBefore && !run.jumping) sfx.land(fastFall);
     runBuffer(h);
+  }
+}
+// Anflug-Warnung: Flugzeug/Adler ~25 m voraus (jede Spur) -> je Hindernis genau ein Klang,
+// mehrere Flieger kurz hintereinander (z. B. in einer Reihe) nur einmal
+const APPROACH_M = 25;
+const cued = new WeakSet();
+const cueLog = [];           // Test: zuletzt angekuendigte Varianten
+let lastCueT = -1e9;
+function approachCues() {
+  const px = run.distance;
+  for (const o of run.obstacles) {
+    if (o.type !== 'high' || o.dead || cued.has(o)) continue;
+    const d = o.z - px;
+    if (d <= 0 || d > APPROACH_M) continue;
+    cued.add(o);
+    const v = variantOf(o);
+    if (v !== 'plane' && v !== 'eagle') continue;
+    if (totalT - lastCueT < 0.45) continue;
+    lastCueT = totalT;
+    cueLog.push(v);
+    if (cueLog.length > 40) cueLog.shift();
+    sfx.approach(v, Math.max(-0.6, Math.min(0.6, L.laneToX(o.lane) / L.LANE_WIDTH * 0.45)));
   }
 }
 function tick(dt) {
@@ -785,6 +922,7 @@ function tick(dt) {
   if (mode === 'run' && run) {
     if (run.dead) simulate(dt); // Todes-Timer in Echtzeit
     else if (simDt > 0) simulate(simDt);
+    if (mode === 'run' && run && !run.dead) approachCues();
   }
 
   hud.frame();
@@ -801,6 +939,7 @@ function tick(dt) {
     skin: hud.previewSkin || profile.skin,
     time: totalT,
     deadT,
+    brutal: !!profile.brutal,   // Modus Brutal: Tier-Angriffe mit Blut (Normal: nur umfallen)
     previewAngle
   };
   world.update(run && !run.dead && mode === 'run' ? simDt : dt, view);
@@ -852,8 +991,11 @@ window.__game = {
   get hitStop() { return hitStop; },
   get tutorialOpen() { return tutOpen; },
   get tutorialMarks() { return tutMarks; },
+  get brutal() { return !!profile.brutal; },
+  get approachCues() { return cueLog.slice(); },
   tick,
-  startRun, beginRun, finishTutorial, play, pause, resume, quit, retry, revive, gameOver, tutorialDone, toggleSound, menuWorld,
+  startRun, beginRun, finishTutorial, play, pause, resume, quit, retry, revive, gameOver, tutorialDone, toggleSound, setBrutal, menuWorld,
+  deathTime, variantOf,
   saveProfile,
   doAction,
   audio: sfx,

@@ -13,9 +13,22 @@
     notch=1   iPhone-Safe-Areas simulieren (Dynamic Island + Home-Indikator, je nach Ausrichtung)
     sat,sar,sab,sal  Safe-Area-Insets explizit in px (überschreibt notch)
     do        Aktion nach dem Laden: pause | count | tut | power | upgrades | worlds | toast | over | run | hint | buy
+              | blood | crash
+                blood: Blut-Overlay (hud.bloodSplat) stehend über dem aktuellen Bild, Spiel-Loop angehalten
+                crash: echter Absturz in die Variante aus variant (Standard croc), dann dt Sekunden Absturz-Szene,
+                       Bild eingefroren; im Modus Brutal mit stehendem Blut-Overlay
     adv       Sekunden Spielzeit vorspulen (unverwundbar), vor der Aktion
     delay     ms bis zur Aktion (Standard 1800)
     kind      nur bei do=over: Absturzart low | high | block | none (Tipp im Game-Over-Screen)
+    variant   bei do=over / do=crash / do=hint: Hindernis-Variante croc | plane | eagle | rhino | totem | log | gate
+              over: setzt crashKind + crashVariant (geht vor kind) – Titel/Tipp je Tier im Game-Over-Screen;
+              hint: Hindernis 9 m voraus in der eigenen Spur – Hinweis mit Tiernamen, Bild eingefroren
+    brutal    1 | 0: Modus vorgeben (profile.brutal) – hängt brutal=… an die Spiel-URL und setzt es nach dem Laden
+              (Menü zeigt den Schalter, do=over den Brutal-Titel, do=crash die Brutal-Szene)
+    dt        nur bei do=crash: Sekunden seit dem Absturz beim Einfrieren (Standard 0.5)
+    bt        nur bei do=blood / do=crash: ms Animationszeit des Blut-Overlays beim Einfrieren (Standard 300;
+              mit erzwungener reduzierter Bewegung steht es ohnehin)
+    freeze=1  Spiel-Loop nach der Aktion anhalten (Bild bleibt stehen, z. B. bei do=run)
     m=1       Layout-Maße der wichtigsten Elemente als verstecktes pre#measure ablegen (für --dump-dom,
               s. ..\jungle-run-3d-shots\qa\measure.ps1); sel=<Selektoren, kommagetrennt>, txt=1 mit Text
   Beispiel: shot.html?w=390&h=844&notch=1&do=pause&src=index.html%3Fnosave%3D1%26autostart%3D1%26seed%3D3
@@ -37,6 +50,11 @@ html, body { margin: 0; background: #000; overflow: hidden; }
   let src = Q.get('src') || 'index.html?nosave=1';
   // nur gleiche Herkunft, keine fremden URLs
   try { const u = new URL(src, location.href); src = u.origin === location.origin ? u.pathname + u.search : 'index.html'; } catch { src = 'index.html'; }
+  // brutal=1|0: Modus schon beim Laden (main.js liest ?brutal=), ausser die Spiel-URL gibt ihn selbst vor
+  const BRUTAL = /^[01]$/.test(Q.get('brutal') || '') ? Q.get('brutal') : null;
+  if (BRUTAL != null && !/[?&]brutal=/.test(src)) src += (src.includes('?') ? '&' : '?') + 'brutal=' + BRUTAL;
+  // Variante -> Hindernisart (wie logic.js OBSTACLE_VARIANTS)
+  const VKIND = { log: 'low', croc: 'low', gate: 'high', plane: 'high', eagle: 'high', totem: 'block', rhino: 'block' };
   const f = document.getElementById('f');
   f.style.width = w + 'px'; f.style.height = h + 'px';
   const land = w > h;
@@ -111,6 +129,8 @@ html, body { margin: 0; background: #000; overflow: hidden; }
   f.addEventListener('load', () => {
     clearInterval(poll);
     let win; try { win = f.contentWindow; inject(f.contentDocument); hookErr(win); } catch { return; }
+    // brutal: Rueckfall, falls main.js ?brutal= nicht auswertet
+    if (BRUTAL != null) { try { const g = win.__game; if (g && !!g.profile.brutal !== (BRUTAL === '1')) { g.profile.brutal = BRUTAL === '1'; g.hud.refreshMenu(); shotInfo.push('brutal per Rueckfall gesetzt'); } } catch { } }
     const act = Q.get('do') || '';
     const delay = Math.max(0, parseInt(Q.get('delay'), 10) || 1800);
     const finish = () => { if (Q.get('m') === '1') setTimeout(() => measure(f.contentDocument), 300); else document.title = 'READY'; };
@@ -118,6 +138,7 @@ html, body { margin: 0; background: #000; overflow: hidden; }
     setTimeout(() => {
       const g = win.__game;
       if (!g) { document.title = 'NO GAME'; return; }
+      let freeze = Q.get('freeze') === '1';
       try {
         const adv = parseFloat(Q.get('adv')) || 0;
         if (adv > 0 && g.run) { const inv = g.run.invuln; g.run.invuln = 1e6; for (let i = 0; i < adv * 30; i++) g.tick(1 / 30); g.run.invuln = inv; }
@@ -128,23 +149,59 @@ html, body { margin: 0; background: #000; overflow: hidden; }
         else if (act === 'upgrades' || act === 'worlds') { const t = f.contentDocument.querySelector(`.tab[data-tab="${act}"]`); if (t) t.click(); }
         else if (act === 'over' && g.run) {
           g.run.distance = Math.max(g.run.distance, 1234.5); g.run.coins = Math.max(g.run.coins, 87); g.run.dead = true;
-          const k = Q.get('kind');
-          if (k) {
-            // kind=low|high|block: Absturzart vorgeben. Reicht main.js crashKind (noch) nicht durch, ergänzt der Wrapper ihn.
-            g.run.crashKind = /^(low|high|block)$/.test(k) ? k : null;
+          const k = Q.get('kind'), v = VKIND[Q.get('variant')] ? Q.get('variant') : null;
+          if (k || v) {
+            // kind=low|high|block bzw. variant=croc|...: Absturzgrund vorgeben. Reicht main.js crashKind/crashVariant/brutal
+            // (noch) nicht durch, ergänzt der Wrapper sie.
+            g.run.crashKind = v ? VKIND[v] : /^(low|high|block)$/.test(k) ? k : null;
+            g.run.crashVariant = v;
             const orig = g.hud.showGameOver;
-            g.hud.showGameOver = st => { shotInfo.push('crashKind von main.js: ' + (st && 'crashKind' in st ? 'ja (' + st.crashKind + ')' : 'nein, ergänzt')); return orig(Object.assign({ crashKind: g.run.crashKind }, st)); };
+            g.hud.showGameOver = st => {
+              shotInfo.push('von main.js: ' + ['crashKind', 'crashVariant', 'brutal'].map(n => n + (st && n in st ? '=' + st[n] : ' ergänzt')).join(', '));
+              return orig(Object.assign({ crashKind: g.run.crashKind, crashVariant: g.run.crashVariant, brutal: !!g.profile.brutal }, st));
+            };
           }
           g.gameOver();
         }
-        else if (act === 'hint') { g.quit(); g.profile.tutorialDone = false; g.play(); const b = f.contentDocument.getElementById('tutBtn'); if (b) b.click(); const hb = f.contentDocument.getElementById('hintBox'); g.run.invuln = 1e6; for (let i = 0; i < 600 && hb && hb.hidden; i++) g.tick(1 / 30); g.run.invuln = 0; }
+        else if (act === 'blood') { holdBlood(g); freeze = true; }
+        else if (act === 'crash' && g.run) {
+          // echter Absturz (Kollision in logic.js) in die Variante, Figur vorher ruhig am Boden in ihrer Spur
+          const v = VKIND[Q.get('variant')] ? Q.get('variant') : 'croc';
+          const r = g.run;
+          r.invuln = 99; r.obstacles.length = 0; if (r.pickups) r.pickups.length = 0;
+          for (let i = 0; i < 120 && (r.jumping || r.slide > 0 || r.lane !== r.targetLane); i++) g.tick(1 / 30);
+          r.obstacles.length = 0; r.invuln = 0; if (r.power) r.power.schild = 0;
+          r.obstacles.push({ type: VKIND[v], variant: v, lane: r.targetLane, z: r.distance + 4, hit: false, dead: false });
+          for (let i = 0; i < 240 && !r.dead; i++) g.tick(1 / 60);
+          const dt = Math.max(0, parseFloat(Q.get('dt')) || 0.5);
+          for (let i = 0; i < 900 && g.mode === 'run' && (g.deadT || 0) < dt; i++) g.tick(1 / 60);
+          shotInfo.push(`crash ${v}: dead=${r.dead} crashVariant=${r.crashVariant} deadT=${(g.deadT || 0).toFixed(2)} mode=${g.mode}`);
+          if (g.profile.brutal && f.contentDocument.getElementById('bloodFx')?.classList.contains('on')) holdBlood(g);
+          freeze = true;
+        }
+        else if (act === 'hint') {
+          g.quit(); g.profile.tutorialDone = false; g.play(); const b = f.contentDocument.getElementById('tutBtn'); if (b) b.click(); const hb = f.contentDocument.getElementById('hintBox'); g.run.invuln = 1e6;
+          // variant=croc|...: dieses Hindernis 9 m voraus in der eigenen Spur (Hinweis mit Tiernamen), Bild eingefroren
+          const v = VKIND[Q.get('variant')] ? Q.get('variant') : null;
+          if (v) { const r = g.run; r.obstacles.length = 0; r.obstacles.push({ type: VKIND[v], variant: v, lane: Math.round(r.targetLane), z: r.distance + 9, hit: false, dead: false }); g.tick(1 / 30); freeze = true; }
+          for (let i = 0; i < 600 && hb && hb.hidden; i++) g.tick(1 / 30); g.run.invuln = 0;
+        }
         else if (act === 'buy') { const d = f.contentDocument; const c = s => { const e = d.querySelector(`[data-skin="${s}"]`); if (e) e.click(); }; c('affe'); c('frosch'); c('affe'); }
         else if (act === 'run') { }
         else if (act === 'toast') { g.hud.toast('Skin gekauft!', 60000); g.hud.toast('Nicht genug Münzen!', 60000); }
       } catch (e) { document.title = 'ERR ' + e.message; return; }
+      if (freeze) win.requestAnimationFrame = () => 0; // Spiel-Loop anhalten: letztes Bild bleibt stehen
       finish();
     }, delay);
   });
+  // Blut-Overlay stehend zeigen: bloodSplat({ hold: true }), CSS-Animationen bei bt ms anhalten
+  function holdBlood(g) {
+    if (!g.hud.bloodSplat) { shotInfo.push('hud.bloodSplat fehlt'); return; }
+    g.hud.bloodSplat({ hold: true });
+    const d = f.contentDocument, el = d.getElementById('bloodFx');
+    const bt = Q.has('bt') ? Math.max(0, parseFloat(Q.get('bt')) || 0) : 300;
+    try { for (const a of d.getAnimations()) { const t = a.effect && a.effect.target; if (t && el && el.contains(t)) { a.pause(); a.currentTime = bt; } } } catch { }
+  }
   f.src = src;
 })();
 </script>
