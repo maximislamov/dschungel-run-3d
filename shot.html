@@ -36,7 +36,7 @@ html, body { margin: 0; background: #000; overflow: hidden; }
   const h = Math.max(200, parseInt(Q.get('h'), 10) || 844);
   let src = Q.get('src') || 'index.html?nosave=1';
   // nur gleiche Herkunft, keine fremden URLs
-  try { const u = new URL(src, location.href); src = u.origin === location.origin ? u.pathname.slice(1) + u.search : 'index.html'; } catch { src = 'index.html'; }
+  try { const u = new URL(src, location.href); src = u.origin === location.origin ? u.pathname + u.search : 'index.html'; } catch { src = 'index.html'; }
   const f = document.getElementById('f');
   f.style.width = w + 'px'; f.style.height = h + 'px';
   const land = w > h;
