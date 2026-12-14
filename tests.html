@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dschungel Run 3D - Logik-Tests</title>
+<style>body{font:13px/1.4 monospace;white-space:pre-wrap;margin:12px;background:#111;color:#ddd}</style>
+</head>
+<body>Tests laufen ...
+<script type="module">
+import { runAll } from './tests.js';
+const only = new URLSearchParams(location.search).get('only');
+const res = runAll(only);
+document.body.textContent = res.lines.join('\n');
+document.title = res.summary;
+</script>
+</body>
+</html>

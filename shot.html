@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dschungel Run 3D – Screenshot-Hilfe</title>
+<!--
+  Nur für QA-Screenshots: zeigt das Spiel in einem iframe mit exakt w×h CSS-Pixeln oben links,
+  damit Headless-Browser (Mindest-Fensterbreite ~500 px) echte Geräte-Viewports rendern.
+  Parameter:
+    w, h      Viewport in CSS-Pixeln (Standard 390×844)
+    src       Spiel-URL (URL-kodiert, gleiche Herkunft), Standard index.html?nosave=1
+    notch=1   iPhone-Safe-Areas simulieren (Dynamic Island + Home-Indikator, je nach Ausrichtung)
+    sat,sar,sab,sal  Safe-Area-Insets explizit in px (überschreibt notch)
+    do        Aktion nach dem Laden: pause | count | tut | power | upgrades | worlds | toast | over | run | hint | buy
+    adv       Sekunden Spielzeit vorspulen (unverwundbar), vor der Aktion
+    delay     ms bis zur Aktion (Standard 1800)
+    kind      nur bei do=over: Absturzart low | high | block | none (Tipp im Game-Over-Screen)
+    m=1       Layout-Maße der wichtigsten Elemente als verstecktes pre#measure ablegen (für --dump-dom,
+              s. ..\jungle-run-3d-shots\qa\measure.ps1); sel=<Selektoren, kommagetrennt>, txt=1 mit Text
+  Beispiel: shot.html?w=390&h=844&notch=1&do=pause&src=index.html%3Fnosave%3D1%26autostart%3D1%26seed%3D3
+-->
+<style>
+html, body { margin: 0; background: #000; overflow: hidden; }
+#f { position: absolute; left: 0; top: 0; border: 0; display: block; background: #0d2416; }
+.island { position: absolute; background: #000; border-radius: 20px; pointer-events: none; z-index: 2; }
+.homebar { position: absolute; height: 5px; border-radius: 3px; background: rgba(255,255,255,.85); pointer-events: none; z-index: 2; }
+</style>
+</head>
+<body>
+<iframe id="f" title="Spiel"></iframe>
+<script>
+(() => {
+  const Q = new URLSearchParams(location.search);
+  const w = Math.max(200, parseInt(Q.get('w'), 10) || 390);
+  const h = Math.max(200, parseInt(Q.get('h'), 10) || 844);
+  let src = Q.get('src') || 'index.html?nosave=1';
+  // nur gleiche Herkunft, keine fremden URLs
+  try { const u = new URL(src, location.href); src = u.origin === location.origin ? u.pathname.slice(1) + u.search : 'index.html'; } catch { src = 'index.html'; }
+  const f = document.getElementById('f');
+  f.style.width = w + 'px'; f.style.height = h + 'px';
+  const land = w > h;
+  const phone = Math.min(w, h) < 500;
+  const ins = { sat: 0, sar: 0, sab: 0, sal: 0 };
+  if (Q.get('notch') === '1') {
+    if (phone) Object.assign(ins, land ? { sat: 0, sar: 59, sab: 21, sal: 59 } : { sat: 59, sar: 0, sab: 34, sal: 0 });
+    else Object.assign(ins, land ? { sat: 24, sab: 20 } : { sat: 24, sab: 20 });
+  }
+  for (const k of Object.keys(ins)) if (Q.has(k)) ins[k] = Math.max(0, parseInt(Q.get(k), 10) || 0);
+  const anyInset = Object.values(ins).some(v => v > 0);
+  if (anyInset) {
+    // Geräte-Deko zeichnen (nur Optik)
+    const add = (cls, css) => { const d = document.createElement('div'); d.className = cls; Object.assign(d.style, css); document.body.append(d); };
+    if (phone && !land && ins.sat >= 44) add('island', { left: (w / 2 - 62) + 'px', top: '11px', width: '124px', height: '36px' });
+    if (phone && land && ins.sal >= 44) add('island', { left: '11px', top: (h / 2 - 62) + 'px', width: '36px', height: '124px' });
+    if (ins.sab > 0) add('homebar', { left: (w / 2 - (land ? 105 : 67)) + 'px', width: (land ? 210 : 134) + 'px', top: (h - 13) + 'px' });
+  }
+  const errs = [];
+  function showErr(m) {
+    errs.push(m);
+    let b = document.getElementById("errBox");
+    if (!b) { b = document.createElement("pre"); b.id = "errBox"; b.style.cssText = "position:absolute;left:0;top:0;z-index:9;max-width:" + w + "px;white-space:pre-wrap;margin:0;padding:6px;font:11px monospace;background:#a00;color:#fff"; document.body.append(b); }
+    b.textContent = errs.join(String.fromCharCode(10));
+    document.title = "ERR";
+  }
+  function hookErr(win) {
+    if (!win || win.__shotHooked || !String(win.location.href).includes(".html")) return;
+    win.__shotHooked = true;
+    win.addEventListener("error", e => showErr("error: " + (e.message || (e.target && (e.target.src || e.target.href)) || "?")), true);
+    win.addEventListener("unhandledrejection", e => showErr("rejection: " + (e.reason && e.reason.message || e.reason)));
+  }
+  function inject(doc) {
+    try { hookErr(doc.defaultView); } catch { }
+    if (!anyInset || !doc || doc.getElementById('__shotInsets')) return;
+    const s = doc.createElement('style');
+    s.id = '__shotInsets';
+    s.textContent = `:root{--sat:${ins.sat}px!important;--sar:${ins.sar}px!important;--sab:${ins.sab}px!important;--sal:${ins.sal}px!important}`;
+    (doc.head || doc.documentElement).append(s);
+  }
+  // m=1: Layout-Maße (getBoundingClientRect) als pre#measure in dieses Dokument schreiben (für --dump-dom).
+  // sel=<Selektoren, kommagetrennt> überschreibt die Standardliste, txt=1 hängt den Text an.
+  const shotInfo = [];
+  function measure(doc) {
+    const out = shotInfo.slice();
+    try {
+      const de = doc.documentElement;
+      out.push(`viewport ${de.clientWidth}x${de.clientHeight} ui=${de.dataset.ui || '?'}`);
+      const sels = (Q.get('sel') || '.menu-wrap,.menu-top,.menu-stats,.menu-gap,.menu-bottom,#playBtn,.menu-row,.world-pick,.world-row,.howto,.panel.over,#overTitle,#overRecord,#overTip,.over-stats,#reviveBtn,.over-row,.shop-head,.shop-preview,#pvLabel,.panel.shop,.tut-card').split(',');
+      for (const s of sels) {
+        const el = doc.querySelector(s);
+        if (!el) { out.push(`${s}: -`); continue; }
+        const r = el.getBoundingClientRect();
+        const cs = doc.defaultView.getComputedStyle(el);
+        const vis = !el.closest('[hidden]') && r.width > 0 && cs.visibility !== 'hidden';
+        let line = `${s}: ${vis ? '' : '(unsichtbar) '}x=${r.left.toFixed(1)} y=${r.top.toFixed(1)} w=${r.width.toFixed(1)} h=${r.height.toFixed(1)} bottom=${r.bottom.toFixed(1)} right=${r.right.toFixed(1)}`;
+        if (/auto|scroll/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) line += ` SCROLLT ${el.scrollHeight}>${el.clientHeight}`;
+        if (vis && (r.left < -0.5 || r.top < -0.5 || r.right > de.clientWidth + 0.5 || r.bottom > de.clientHeight + 0.5)) line += ' AUSSERHALB';
+        const t = (el.textContent || '').trim().replace(/\s+/g, ' ');
+        if (Q.get('txt') === '1' && t) line += ` "${t.slice(0, 100)}"`;
+        out.push(line);
+      }
+    } catch (e) { out.push('ERR ' + e.message); }
+    const pre = document.createElement('pre');
+    pre.id = 'measure'; pre.hidden = true;
+    pre.textContent = out.join(String.fromCharCode(10));
+    document.body.append(pre);
+    document.title = 'MEASURED';
+  }
+  // so früh wie möglich einspritzen
+  const poll = setInterval(() => { try { inject(f.contentDocument); } catch { } }, 20);
+  f.addEventListener('load', () => {
+    clearInterval(poll);
+    let win; try { win = f.contentWindow; inject(f.contentDocument); hookErr(win); } catch { return; }
+    const act = Q.get('do') || '';
+    const delay = Math.max(0, parseInt(Q.get('delay'), 10) || 1800);
+    const finish = () => { if (Q.get('m') === '1') setTimeout(() => measure(f.contentDocument), 300); else document.title = 'READY'; };
+    if (!act) { if (Q.get('m') === '1') setTimeout(finish, delay); else document.title = 'READY'; return; }
+    setTimeout(() => {
+      const g = win.__game;
+      if (!g) { document.title = 'NO GAME'; return; }
+      try {
+        const adv = parseFloat(Q.get('adv')) || 0;
+        if (adv > 0 && g.run) { const inv = g.run.invuln; g.run.invuln = 1e6; for (let i = 0; i < adv * 30; i++) g.tick(1 / 30); g.run.invuln = inv; }
+        if (act === 'pause') g.pause();
+        else if (act === 'count') { g.pause(); g.resume(); }
+        else if (act === 'tut') { g.quit(); g.profile.tutorialDone = false; g.play(); }
+        else if (act === 'power' && g.run) { g.run.power = Object.assign(g.run.power || {}, { magnet: 6, schild: 9, double: 3 }); }
+        else if (act === 'upgrades' || act === 'worlds') { const t = f.contentDocument.querySelector(`.tab[data-tab="${act}"]`); if (t) t.click(); }
+        else if (act === 'over' && g.run) {
+          g.run.distance = Math.max(g.run.distance, 1234.5); g.run.coins = Math.max(g.run.coins, 87); g.run.dead = true;
+          const k = Q.get('kind');
+          if (k) {
+            // kind=low|high|block: Absturzart vorgeben. Reicht main.js crashKind (noch) nicht durch, ergänzt der Wrapper ihn.
+            g.run.crashKind = /^(low|high|block)$/.test(k) ? k : null;
+            const orig = g.hud.showGameOver;
+            g.hud.showGameOver = st => { shotInfo.push('crashKind von main.js: ' + (st && 'crashKind' in st ? 'ja (' + st.crashKind + ')' : 'nein, ergänzt')); return orig(Object.assign({ crashKind: g.run.crashKind }, st)); };
+          }
+          g.gameOver();
+        }
+        else if (act === 'hint') { g.quit(); g.profile.tutorialDone = false; g.play(); const b = f.contentDocument.getElementById('tutBtn'); if (b) b.click(); const hb = f.contentDocument.getElementById('hintBox'); g.run.invuln = 1e6; for (let i = 0; i < 600 && hb && hb.hidden; i++) g.tick(1 / 30); g.run.invuln = 0; }
+        else if (act === 'buy') { const d = f.contentDocument; const c = s => { const e = d.querySelector(`[data-skin="${s}"]`); if (e) e.click(); }; c('affe'); c('frosch'); c('affe'); }
+        else if (act === 'run') { }
+        else if (act === 'toast') { g.hud.toast('Skin gekauft!', 60000); g.hud.toast('Nicht genug Münzen!', 60000); }
+      } catch (e) { document.title = 'ERR ' + e.message; return; }
+      finish();
+    }, delay);
+  });
+  f.src = src;
+})();
+</script>
+</body>
+</html>

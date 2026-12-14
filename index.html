@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="de" data-ui="menu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0d2416">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Dschungel Run">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+  <meta name="description" content="3D-Endlosläufer durch den Dschungel – offline im Browser spielbar.">
+  <title>Dschungel Run 3D</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="apple-touch-icon.png">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+  <canvas id="scene" aria-label="3D-Dschungel: Wischen steuert die Spielfigur"></canvas>
+  <div id="hud">
+    <div id="runHud"></div>
+    <div id="menuScr" class="screen"></div>
+    <div id="pauseScr" class="screen overlay"></div>
+    <div id="overScr" class="screen overlay"></div>
+    <div id="shopScr" class="screen"></div>
+    <div id="tutScr" class="screen overlay"></div>
+    <div id="countScr" class="screen count"></div>
+    <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  </div>
+  <div id="fatal" class="fatal" role="alert" hidden></div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
